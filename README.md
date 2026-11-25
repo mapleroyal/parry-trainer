@@ -10,7 +10,7 @@ Parry Trainer 0.4.4 is available for local play while Hyperline publication is p
 2. Close Deadlock and finish any queued Deadlock update in Steam Downloads. Leave Steam running. The local host and game share files, so applying a patch during practice can disconnect you.
 3. Run `modlock play --watch=false "<extracted folder>"`. Choose the folder containing `mod.json`.
 
-The ZIP above is the last packaged build. To try the script-free source version, set `MODLOCK_CLI` and `MODLOCK_HOST` to matching builds with the [typed menu and document controls](https://github.com/paralin/modlock/pull/184). Then run `bin/hyperline play` on Linux or `py -3 bin/hyperline play` on Windows. Quit Deadlock when finished, then press Ctrl+C in the terminal if the host is still running. Audio uses your game volume.
+The ZIP above is the last packaged build. To try the script-free source version, set `MODLOCK_CLI` and `MODLOCK_HOST` to matching builds with the [typed menu and document controls](https://github.com/paralin/modlock/pull/184). This local experiment uses the SDK from PR #184 at `665266c`, with game-compatibility updates `aeae1b49` and `53acded0` for Deadlock build 6868. Then run `bin/hyperline play` on Linux or `py -3 bin/hyperline play` on Windows. Quit Deadlock when finished, then press Ctrl+C in the terminal if the host is still running. Audio uses your game volume.
 
 ## Release screenshots
 
@@ -38,7 +38,7 @@ You enter a quiet arena with a randomly selected hero. Press the scoreboard key 
 
 The **Templates** tab, just before **Score**, offers built-in configurations. Move the slider from **Easiest** to **Hardest** to preview a template, then choose **Apply**. Use **Saved** for drills you create yourself. **My hero** controls cooldowns, stamina, health and leveling. **Opponents** controls the hidden attackers and their cues. **Creeps** controls lane troopers and neutral camps. To switch your own hero, use Deadlock’s **Escape → Swap Hero**, including during a session.
 
-The trainer remembers your options between launches. **Reset** at the bottom of the menu restores all trainer options to Normal, including random opponents and unlimited practice. Your equipped hero, purchases, saved entries and score are kept. Using Reset during practice lets you continue the same session with the default rules.
+The trainer remembers your options between launches. **Reset** at the top right of the menu restores all trainer options to Normal, including random opponents and unlimited practice. Your equipped hero, purchases, saved entries and score are kept. Using Reset during practice lets you continue the same session with the default rules.
 
 In **Session**, choose **Unlimited**, a **Timer**, or **Goals**. Goals can require successful parries, souls, or both. A zero leaves that target out. Choose **Set** to accept an edited number, or **Begin session** to accept it and start. Duration accepts seconds or `m:ss`. The top row shows elapsed time, parries, heavy hits taken, and souls secured or missed from each creep source. A timer replaces elapsed time with time remaining. The clock starts after the countdown and freezes at the result.
 
@@ -73,7 +73,7 @@ Use **B** anywhere to buy or sell items with Sandbox funds and open the native b
 
 | Setting | Starts at | What it changes |
 | --- | --- | --- |
-| Melee start distance | 6.9–13.4 m, favoring 10.1 m | In **Opponents**, adjust the minimum, favored and maximum values. Between sessions, choose **Show range rings** to see the distances in the arena. Equal distances share a ring. Set both limits equal to drill one distance. |
+| Melee start distance | 6.9–13.4 m, favoring 10.1 m | In **Opponents**, adjust the minimum, favored and maximum values. Each moving distance slider highlights its labeled ring in gold. Between sessions, **Show range rings** keeps the guides visible after you close the menu, until **Hide range rings** or the next countdown. Equal distances share a ring. Set both limits equal to drill one distance. |
 | Time between melees | 1–6 s, favoring 3.5 s | Each opponent rolls its own time between windups. In **Opponents**, set the shortest, longest and favored waits. Set the limits equal for a steady rhythm. |
 | Ability cooldowns | Off | Uses the Sandbox cooldown cap. Turn on for the usual penalty after a missed parry. |
 | Fast stamina regen | On | Uses the built-in Sandbox setting. Turn off for normal stamina recovery. |
@@ -91,7 +91,7 @@ Use **B** anywhere to buy or sell items with Sandbox funds and open the native b
 
 ### Templates
 
-The default template is **Normal (50)**. Moving the slider previews the melee, hero, creep and session settings for another template and enables **Apply**. Moving the slider does not change your current settings. The preview changes the drill only after you confirm **Apply template**.
+The default template is **Normal (50)**. Moving the slider previews the melee, hero, creep and session settings for another template and enables **Apply**. Select **Apply** to use the preview. On this tab, applying a template makes **Begin session** available.
 
 Applying a template replaces the trainer options, selects random opponents and sets the finish condition to Unlimited. Your equipped hero and saved drills are kept. Select **Begin session** to start with the settings currently in effect.
 
@@ -124,7 +124,7 @@ To run the backup and gameplay-state tests with Node 24 or later, use `node --te
 
 For a dedicated-server check, `bin/hyperline probe-build cues` builds the stock-melee probe in `.runtime/hyperline/probes/cues`. Run the pinned CLI with `modlock play --no-game --watch=false .runtime/hyperline/probes/cues` and look for `PARRY TRAINER PROBE PASS`. The `quiet-melee` probe checks weapon selection and restoration across the playable roster. The `open-arena` probe checks the floor and long-range bullet travel. The `session`, `tracking`, `melee-distance`, `parried`, `respawn` and `hero` probes use the same workflow. Run these engine checks with the game closed.
 
-To check the visuals after a Deadlock update, open the built mod with the stock CLI. Fix the melee distance at maximum and the interval at one second. Compare each effects switch off and on. Check the first frame of a successful parry for the stun label and the following windup for any lingering glow on the opponent. The client draws some effects that a dedicated-server test cannot see.
+To check the visuals after a Deadlock update, open the built mod with a matching CLI and host. Fix the melee distance at maximum and the interval at one second. Compare each effects switch off and on. Check the first frame of a successful parry for the stun label and the following windup for any lingering glow on the opponent. The client draws some effects that a dedicated-server test cannot see.
 
 To regenerate the committed map and marker assets after editing their source:
 

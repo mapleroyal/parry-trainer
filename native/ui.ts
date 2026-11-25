@@ -26,11 +26,12 @@ export const note = (value: string, color = palette.quiet) => text(value, { colo
 
 /** button uses the same keyboard target and accent across the trainer. */
 export function button(label: string, onPress: (player: Player) => void, options: {
-  selected?: boolean; primary?: boolean; disabled?: boolean; key?: string
+  selected?: boolean; primary?: boolean; disabled?: boolean; key?: string; tone?: 'reset'
 } = {}): Child {
   const { selected, primary, disabled, key } = options
-  const style = { padding: [7, 11], margin: [0, 4, 4, 0], borderRadius: 4,
-    background: primary ? palette.green : selected ? palette.selected : palette.row }
+  const style: Style = { padding: [7, 11], margin: [0, 4, 0, 0], borderRadius: 4, verticalAlign: 'center',
+    opacity: disabled ? 0.45 : 1,
+    background: options.tone === 'reset' ? '#82471e' : primary ? palette.green : selected ? palette.selected : palette.row }
   return jsx('button', { onPress, disabled, style, children: text(label, {
     color: primary ? palette.plate : palette.ink, bold: !!primary, fontSize: 17,
   }) }, key ?? label)
@@ -38,7 +39,7 @@ export function button(label: string, onPress: (player: Player) => void, options
 
 /** closeButton returns focus locally instead of sending another mod action. */
 export function closeButton(label = 'Close'): Child {
-  return jsx('menuClose', { style: { background: palette.row, padding: [7, 11], borderRadius: 4 }, children: text(label) })
+  return jsx('menuClose', { style: { background: palette.row, padding: [7, 11], margin: [0, 4, 0, 0], borderRadius: 4, verticalAlign: 'center' }, children: text(label) })
 }
 
 /** clock prints the simulation clock without rounding it up mid-drill. */

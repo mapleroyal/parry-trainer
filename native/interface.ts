@@ -1,9 +1,9 @@
 import { heroes, jsx, show, type Child, type Player } from 'modlock'
 import { characterAction, characterChanging, characterFields } from '../character'
 import { beginTraining, simulationTime, stopTraining, waveSettings } from '../gameplay'
-import { presetValues } from '../difficulty-settings.js'
+import { drillDefaults, presetValues } from '../difficulty-settings.js'
 import { meleeRange } from '../melee-range.js'
-import { setRangePreview } from '../range-preview'
+import { clearRangePreview, rangePreviewVisible, setRangePreview } from '../range-preview'
 import { handleResultAudio } from '../result-audio'
 import { scoreFields } from '../score-snapshot'
 import { parseLimit, session } from '../session'
@@ -30,6 +30,7 @@ export class TrainerInterface {
   private page: typeof pages[number] = 'Session'
   private library: typeof libraries[number] = 'Drills'
   private template?: number
+  private appliedTemplate?: number
   private savedName = ''
   private savedKind = 0
   private draft = new Map<string, string>()
@@ -43,14 +44,20 @@ export class TrainerInterface {
   private drawn = ''
   private redraw = 0
   private previewRequest = 0
+  private keepRings = false
+  private highlightUntil = 0
 
-  constructor(readonly player: Player) {}
+  readonly player: Player
+
+  constructor(player: Player) { this.player = player }
 
   /** update reads the clock and scores after gameplay and redraws only on a visible change. */
   update(force = false): void {
     const now = simulationTime()
     if (!force && now < this.next) return
     this.next = now + 0.1
+    if (this.active) this.keepRings = false
+    if (this.keepRings && now >= this.highlightUntil) this.previewDistance('inspect')
     const score = scoreFields(session, soulStats(), now, '')
     const storage = nativeLibraryStatus()
     const hero = this.player.pawn()
@@ -66,7 +73,7 @@ export class TrainerInterface {
     const banner = now < this.resultAt + 1.9
     if (!banner && this.resultAt > -Infinity && this.recap !== this.lastResult) this.recap = this.lastResult
     const key = JSON.stringify([score, storage, profile, settingsSnapshot(), hero?.hero, !!hero?.health,
-      this.draining, this.redraw, banner, this.recap])
+      this.draining, this.redraw, banner, this.recap, rangePreviewVisible()])
     if (!force && key === this.drawn) return
     this.drawn = key
     show(this.player, [arenaHud(score, this.draining, banner), this.settingsMenu(storage), this.recapMenu(score)])
@@ -82,29 +89,65 @@ export class TrainerInterface {
 
   private change(key: string, value: string): void {
     if (this.locked) return
-    this.message = changeSetting(key, value) ? '' : 'That setting cannot change right now.'
+    const changed = changeSetting(key, value)
+    this.message = changed ? '' : 'That setting cannot change right now.'
+    if (changed) {
+      if (key === 'melee_min') this.previewDistance('min')
+      else if (key === 'melee_bias') this.previewDistance('favored')
+      else if (key === 'melee_max') this.previewDistance('max')
+    }
     this.refresh()
   }
 
+  private previewDistance(handle: 'min' | 'favored' | 'max' | 'inspect'): void {
+    const bounds = [trainerSetting('melee_min'), trainerSetting('melee_max'), trainerSetting('melee_bias')]
+    const now = simulationTime()
+    if (handle !== 'inspect') this.highlightUntil = now + 1.5
+    setRangePreview(`${handle} ${bounds.join(' ')}`, now)
+  }
+
   private settingsMenu(storage: ReturnType<typeof nativeLibraryStatus>): Child {
-    const actions = row([
-      button('Reset', () => { if (!this.locked) { resetSettings(); this.draft.clear(); this.template = undefined; this.refresh() } }, { disabled: this.locked }),
-      closeButton(this.active ? 'Resume' : 'Close'),
-      button(this.active ? session.phase === 'countdown' ? 'Cancel countdown' : 'End session' : 'Begin session', () => this.beginOrEnd(),
-        { primary: true, disabled: !this.active && (this.locked || !(this.player.pawn()?.health)) }),
-    ], { horizontalAlign: 'right', margin: [12, 0, 0] })
-    const tabs = row(pages.map(page => button(page, () => {
-      if (page !== this.page) this.template = undefined
-      this.page = page
+    const reset = button('Reset', () => {
+      if (this.locked) return
+      resetSettings()
+      this.keepRings = false
+      clearRangePreview()
+      this.draft.clear()
+      this.template = this.appliedTemplate = undefined
       this.confirmation = undefined
       this.message = ''
       this.refresh()
-    }, { selected: this.page === page })))
+    }, { tone: 'reset', disabled: this.locked })
+
+    const tabs = row([
+      row(pages.map(page => button(page, () => {
+        if (page !== this.page) this.template = this.appliedTemplate = undefined
+        this.page = page
+        this.confirmation = undefined
+        this.message = ''
+        this.refresh()
+      }, { selected: this.page === page })), { width: 'fill' }), reset,
+    ], { width: '100%' })
     const body = this.confirmation ? this.confirm() : this.pageBody(storage)
+    const phase = session.phase === 'countdown' ? 'Starting' : session.phase === 'running'
+      ? session.respawnAt ? 'Respawning · session continues' : 'Training continues while settings are open'
+      : session.phase !== 'finished' ? '' : session.reason === 'death' ? 'Failed · You died'
+      : session.reason === 'hits' ? 'Failed · Hit limit reached' : 'Finished'
+    const action = session.phase === 'countdown' ? 'Cancel countdown' : this.active ? 'End session'
+      : session.phase === 'finished' ? 'Train again' : 'Begin session'
+    const templates = this.page === 'Templates'
+    const footer = row([
+      text(phase, { width: 'fill', verticalAlign: 'center', color: palette.quiet }),
+      closeButton(this.active ? 'Resume' : 'Close'),
+      templates && button('Apply', () => this.applyTemplate(), { primary: true, disabled: !this.canApplyTemplate() }),
+      (!templates || this.active || this.templateConfirmed()) && button(action, () => this.beginOrEnd(),
+        { primary: true, disabled: !this.active && (this.locked || !this.player.pawn()?.health) }),
+    ], { width: '100%', margin: [12, 0, 0] })
     return jsx('menu', { mode: this.active ? 'hold' : 'toggle', openRequest: this.previewRequest, style: menuStyle,
       children: column([tabs, body, storage.message && note(storage.message, palette.warning),
         storage.retry && button('Retry account storage', () => { retryNativeSave(); this.refresh() }),
-        this.message && note(this.message, palette.warning), actions], plate) }, 'trainer-menu')
+        this.message && note(this.message, palette.warning), footer],
+      this.page === 'Opponents' && rangePreviewVisible() ? { ...plate, background: '#17191a24' } : plate) }, 'trainer-menu')
   }
 
   private pageBody(storage: ReturnType<typeof nativeLibraryStatus>): Child {
@@ -121,7 +164,7 @@ export class TrainerInterface {
 
   private beginOrEnd(): void {
     if (this.active) { stopTraining(); this.refresh(); return }
-    if (this.locked) return
+    if (this.locked || (this.page === 'Templates' && !this.templateConfirmed())) return
     const mode = trainerSetting('limit_mode')
     const fields = mode === 'timer' ? ['timer'] : mode === 'goal' ? ['parries', 'souls'] : []
     for (const field of fields) {
@@ -218,7 +261,7 @@ export class TrainerInterface {
     const min = Number(trainerSetting(`${prefix}_min`)), max = Number(trainerSetting(`${prefix}_max`))
     const bias = Number(trainerSetting(`${prefix}_bias`))
     return [this.slider(`${prefix}_min`, 'Minimum', 0, max, format(min)),
-      this.slider(`${prefix}_bias`, 'Favored', 0, 100, format(meleeRange.favored(min, max, bias))),
+      this.slider(`${prefix}_bias`, 'Favored', 0, min === max ? 0 : 100, format(meleeRange.favored(min, max, bias))),
       this.slider(`${prefix}_max`, 'Maximum', min, 100, format(max))]
   }
 
@@ -228,36 +271,77 @@ export class TrainerInterface {
       heading('Melee cues'), this.toggle('effects', 'Lunge trail and hand flash'),
       this.toggle('parried', 'Show opponent stun effects')], half),
     column([heading('Melee distance'), ...this.range('melee', value => meleeRange.formatUnits(meleeRange.units(value))),
-      button('Show range rings', () => setRangePreview(`inspect ${trainerSetting('melee_min')} ${trainerSetting('melee_max')} ${trainerSetting('melee_bias')}`, simulationTime()), { disabled: this.active }),
+      button(this.keepRings ? 'Hide range rings' : 'Show range rings', () => {
+        if (this.active) return
+        this.keepRings = !this.keepRings
+        this.highlightUntil = 0
+        if (!this.keepRings) clearRangePreview()
+        this.refresh()
+      }, { disabled: this.active, selected: this.keepRings }),
       heading('Time between attacks'), ...this.range('interval', meleeRange.formatSeconds)], half),
     ], { verticalAlign: 'top' })
   }
 
   private creeps(): Child {
+    const troopers = Boolean(trainerSetting('troopers')), camps = Boolean(trainerSetting('camps'))
     return row([column([heading('Lane troopers'), this.toggle('troopers', 'Spawn lane troopers'),
-      this.slider('trooper_count', 'Troopers', 1, 4), this.toggle('trooper_active', 'Chase and attack'),
-      this.slider('trooper_speed', 'Move speed', 10, 100, `${trainerSetting('trooper_speed')}%`)], half),
-    column([heading('Neutral camps'), this.toggle('camps', 'Spawn neutral camps'), this.slider('camp_tier', 'Camp tier', 1, 3),
-      this.toggle('camp_reactive', 'Fight back when attacked'), note('Parry while securing or denying souls.')], half),
+      troopers && [this.slider('trooper_count', 'Troopers', 1, 4), this.toggle('trooper_active', 'Chase and attack')],
+      troopers && Boolean(trainerSetting('trooper_active')) &&
+        this.slider('trooper_speed', 'Move speed', 10, 100, `${trainerSetting('trooper_speed')}%`)], half),
+    column([heading('Neutral camps'), this.toggle('camps', 'Spawn neutral camps'),
+      camps && [this.slider('camp_tier', 'Camp tier', 1, 3), this.toggle('camp_reactive', 'Fight back when attacked')]], half),
     ], { verticalAlign: 'top' })
   }
 
+  private templateConfirmed(): boolean {
+    return this.appliedTemplate !== undefined && this.appliedTemplate === trainerSetting('preset')
+  }
+
+  private canApplyTemplate(): boolean {
+    return this.page === 'Templates' && !this.active && !this.locked && this.template !== undefined &&
+      this.template !== trainerSetting('preset')
+  }
+
+  private applyTemplate(): void {
+    if (!this.canApplyTemplate()) return
+    if (changeSetting('preset', String(this.template))) {
+      this.appliedTemplate = this.template
+      this.template = undefined
+      this.draft.clear()
+      this.message = ''
+    } else {
+      this.message = 'Template could not be applied.'
+    }
+    this.refresh()
+  }
+
   private templates(): Child {
-    const chosen = this.template ?? Number(trainerSetting('preset'))
-    const preview = presetValues(chosen)
-    const label = chosen === 0 ? 'Easiest' : chosen === 50 ? 'Normal' : chosen === 100 ? 'Hardest' : chosen < 50 ? 'Easier' : 'Harder'
-    return column([heading('Training templates'), this.numberSlider('template', 'Difficulty', chosen, 0, 100, label, next => {
-      this.template = next
+    const current = Number(trainerSetting('preset')), chosen = this.active ? current : this.template ?? current
+    const name = (value: number) => value === 0 ? 'Easiest' : value === 100 ? 'Hardest' : value === 50 ? 'Normal' : value < 50 ? 'Easier' : 'Harder'
+    const defaults = { ...presetValues(current), ...drillDefaults }
+    const custom = Object.entries(defaults).some(([key, value]) => trainerSetting(key) !== value)
+    const pending = chosen !== current
+    const values: Record<string, number | boolean> = presetValues(chosen)
+    const get = (key: string) => pending ? values[key] : trainerSetting(key)
+    const locked = this.active || this.locked
+    const choose = (value: number) => {
+      if (locked || this.page !== 'Templates' || value === chosen) return
+      this.template = value
+      this.appliedTemplate = undefined
+      this.message = ''
       this.refresh()
-    }), note('Preview a template before replacing your settings.'),
-      note(`Melee every ${meleeRange.formatSeconds(preview.interval_min)} to ${meleeRange.formatSeconds(preview.interval_max)}`),
-      note(`${preview.second ? 2 : 1} attacker${preview.second ? 's' : ''} · ${preview.troopers ? `${preview.trooper_count} troopers` : 'No troopers'} · ${preview.camps ? `Tier ${preview.camp_tier} camp` : 'No camps'}`),
-      note(`${preview.fail_on_death ? 'Death ends a run' : 'Respawn on death'} · ${preview.fail_on_hits ? `Lose after ${preview.hit_limit} heavy hits` : 'No heavy hit limit'}`),
-      row([0, 25, 50, 75, 100].map((value, index) => button(['Easiest', 'Easier', 'Normal', 'Harder', 'Hardest'][index], () => { this.template = value; this.refresh() }, { selected: value === chosen }))),
-      button('Apply template', () => this.ask('Replace your current trainer settings?', () => {
-        this.draft.clear()
-        this.change('preset', String(chosen))
-      }), { primary: true, disabled: this.active || this.locked }),
+    }
+    return column([
+      heading(`Active · ${name(current)} · ${current}${custom ? ' · Custom' : ''}`),
+      this.numberSlider('template', 'Template', chosen, locked ? chosen : 0, locked ? chosen : 100, `${name(chosen)} · ${chosen}`, choose),
+      row([0, 25, 50, 75, 100].map(value => button(name(value), () => choose(value), { selected: value === chosen, disabled: locked }))),
+      heading(pending ? 'Preview' : 'Current settings'),
+      note(`Melee distance · ${meleeRange.formatUnits(meleeRange.units(Number(get('melee_min'))))} – ${meleeRange.formatUnits(meleeRange.units(Number(get('melee_max'))))}`),
+      note(`Time between attacks · ${meleeRange.formatSeconds(Number(get('interval_min')))} – ${meleeRange.formatSeconds(Number(get('interval_max')))}`),
+      note(`${get('second') ? '2 attackers' : '1 attacker'} · ${get('troopers') ? `${get('trooper_count')} troopers` : 'No troopers'} · ${get('camps') ? `Tier ${get('camp_tier')} camp` : 'No camps'}`),
+      note(`${get('fail_on_death') ? 'Death ends the session' : 'Respawn on death'} · ${get('fail_on_hits') ? `Lose after ${get('hit_limit')} heavy hits` : 'No heavy hit limit'}`),
+      note(this.active ? 'End the session to apply a template.' : pending ? 'Apply to replace your current settings.'
+        : this.templateConfirmed() ? 'Template applied.' : 'Select a different template to preview its settings.'),
     ])
   }
 

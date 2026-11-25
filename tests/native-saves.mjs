@@ -3,6 +3,8 @@ import fs from 'node:fs'
 import { stripTypeScriptTypes } from 'node:module'
 import test from 'node:test'
 import vm from 'node:vm'
+import { drillDefaults, presetValues } from '../difficulty-settings.js'
+import { meleeRange } from '../melee-range.js'
 import {
   fieldCount,
   packTrainerDocument,
@@ -55,38 +57,74 @@ test('an over-capacity save is rejected and every accepted field respects UTF-8 
 const file = (path) => fs.readFileSync(new URL('../' + path, import.meta.url), 'utf8')
 
 // Drive the same typed tree the game sees, without opening the installed game.
-function backupsView() {
-  const player = { slot: 2, pawn: () => undefined }
-  const committed = []
+function trainerView(page = 'Saved') {
+  const player = { slot: 2, pawn: () => ({ health: 100 }) }
+  const settings = { ...drillDefaults, ...presetValues(50), preset: 50 }
+  const session = { phase: 'ready' }
+  const changeSetting = (key, value) => {
+    if (key === 'preset') Object.assign(settings, drillDefaults, presetValues(Number(value)), { preset: Number(value) })
+    else settings[key] = value
+    return true
+  }
+  const committed = [], ringEvents = []
+  let now = 0
   let tree
-  const node = (kind, props = {}) => ({ kind, ...props })
+  const node = (kind, props = {}, key) => ({ kind, ...props, key })
   const api = vm.createContext({
-    heroes: [], jsx: node, show(_, children) { tree = children }, simulationTime: () => 0,
-    session: { phase: 'ready' }, soulStats: () => ({}), scoreFields: () => ({}),
+    heroes: [], jsx: node, show(_, children) { tree = children }, simulationTime: () => now,
+    session, trainerSetting: key => settings[key], changeSetting,
+    resetSettings: () => changeSetting('preset', '50'), drillDefaults, presetValues, meleeRange, soulStats: () => ({}), scoreFields: () => ({}),
     settingsSnapshot: () => reference.settings, characterFields: () => ({}),
     characterChanging: () => false, nativeStorageLoading: () => false,
     nativeLibraryStatus: () => ({ ready: true }), nativeBackupAvailable: () => true,
+    setRangePreview: args => ringEvents.push(args), clearRangePreview: () => ringEvents.push('off'),
+    rangePreviewVisible: () => Boolean(ringEvents.length && ringEvents.at(-1) !== 'off'),
     arenaHud: () => null, closeButton: () => null, palette: {},
     column: (children) => node('panel', { children }), row: (children) => node('panel', { children }),
-    heading: (text) => node('label', { text }), note: (text) => node('label', { text }),
-    button: (text, onPress) => node('button', { text, onPress }),
+    text: (text, style) => node('label', { text, style }), heading: (text) => node('label', { text }), note: (text) => node('label', { text }),
+    button: (text, onPress, style = {}) => node('button', { text, onPress, ...style }),
     exportTrainerData: () => JSON.stringify(reference),
     backupProblem: (raw) => raw === '{}' ? 'Invalid backup' : undefined,
     importNativeDocument: (owner, raw, done) => { committed.push({ owner, raw }); done('Imported.') },
   })
   const source = file('native/interface.ts').replace(/^import .*$/gm, '').replace(/^export /gm, '')
-  vm.runInContext(stripTypeScriptTypes(source, { mode: 'transform' }), api)
+  vm.runInContext(stripTypeScriptTypes(source), api)
   const view = vm.runInContext('TrainerInterface', api)
-  new view(player).preview('Saved', 'Backups')
+  const ui = new view(player)
+  ui.preview(page, 'Backups')
   function find(kind, text) {
     const walk = (value) => Array.isArray(value) ? value.flatMap(walk) : value?.kind ? [value, ...walk(value.children)] : []
-    return walk(tree).find((item) => item.kind === kind && (text === undefined || item.text === text))
+    return walk(tree).find((item) => item.kind === kind && (text === undefined || item.text === text || item.key === text))
   }
-  return { committed, find, player }
+  return { committed, find, player, settings, session, ui, ringEvents,
+    tick(t) { now = t; ui.update(true) } }
 }
 
+test('adjusting each distance highlights that ring, then resumes an enabled preview until the session begins', () => {
+  const { find, player, ringEvents, session, tick } = trainerView('Opponents')
+  find('button', 'Show range rings').onPress()
+  assert.equal(ringEvents.at(-1), 'inspect 50 100 50')
+  for (const [key, value, command] of [['min', 25, 'min 25 100 50'],
+    ['bias', 70, 'favored 25 100 70'], ['max', 85, 'max 25 85 70']]) {
+    find('slider', 'melee_' + key + '-slider').onChange(player, value)
+    assert.equal(ringEvents.at(-1), command)
+  }
+  tick(2)
+  assert.equal(ringEvents.at(-1), 'inspect 25 85 70')
+  find('button', 'Hide range rings').onPress()
+  assert.equal(ringEvents.at(-1), 'off')
+  find('button', 'Show range rings').onPress()
+  session.phase = 'countdown'
+  tick(3)
+  assert.equal(find('button', 'Show range rings').disabled, true)
+  session.phase = 'finished'
+  session.reason = 'stopped'
+  tick(6)
+  assert.ok(find('button', 'Show range rings'))
+})
+
 test('typed backups export plain text and replace data only after current-player confirmation', () => {
-  const { committed, find, player } = backupsView()
+  const { committed, find, player } = trainerView()
   find('button', 'Export backup').onPress()
   assert.deepEqual(JSON.parse(find('documentOutput').text), reference)
   const raw = JSON.stringify({ ...reference, profiles: [{ id: 1, name: '雪🌿', settings: reference.settings }] })
@@ -104,6 +142,66 @@ test('typed backups export plain text and replace data only after current-player
   confirm.onPress()
   confirm.onPress()
   assert.deepEqual(committed, [{ owner: player, raw }])
+})
+test('Templates previews, applies once, gates Begin on this tab and shows live custom settings', () => {
+  const { find, settings, session, ui } = trainerView('Templates')
+  settings.trooper_speed++
+  ui.update(true)
+  assert.ok(find('label', 'Active · Normal · 50 · Custom'))
+  assert.equal(find('button', 'Apply').disabled, true)
+  assert.equal(find('button', 'Begin session'), undefined)
+  find('button', 'Hardest').onPress()
+  assert.equal(settings.preset, 50)
+  assert.equal(find('button', 'Apply').disabled, false)
+  find('button', 'Apply').onPress()
+  assert.equal(settings.preset, 100)
+  assert.ok(find('label', 'Active · Hardest · 100'))
+  assert.equal(find('button', 'Apply').disabled, true)
+  assert.ok(find('button', 'Begin session'))
+  find('button', 'Normal').onPress()
+  find('button', 'Hardest').onPress()
+  assert.equal(find('button', 'Apply').disabled, true)
+  assert.equal(find('button', 'Begin session'), undefined)
+  session.phase = 'finished'
+  session.reason = 'stopped'
+  ui.update(true)
+  assert.ok(find('label', 'Finished'))
+  find('button', 'Normal').onPress()
+  find('button', 'Apply').onPress()
+  assert.ok(find('button', 'Train again'))
+  find('button', 'Creeps').onPress()
+  assert.ok(find('button', 'Train again'))
+  find('button', 'Templates').onPress()
+  assert.equal(find('button', 'Train again'), undefined)
+  find('button', 'Hardest').onPress()
+  find('button', 'Reset').onPress()
+  assert.equal(settings.preset, 50)
+  assert.equal(find('button', 'Apply').disabled, true)
+  session.phase = 'running'
+  ui.update(true)
+  assert.equal(find('button', 'Hardest').disabled, true)
+  assert.equal(find('button', 'Apply').disabled, true)
+  assert.ok(find('button', 'End session'))
+})
+
+test('creep controls follow each spawn switch and speed follows chase mode', () => {
+  const { find, settings, ui } = trainerView('Creeps')
+  assert.equal(find('label', 'Troopers'), undefined)
+  assert.equal(find('label', 'Move speed'), undefined)
+  assert.equal(find('label', 'Camp tier'), undefined)
+  settings.troopers = true
+  ui.update(true)
+  assert.ok(find('label', 'Troopers'))
+  assert.equal(find('label', 'Move speed'), undefined)
+  settings.trooper_active = true
+  settings.camps = true
+  ui.update(true)
+  assert.ok(find('label', 'Move speed'))
+  assert.ok(find('label', 'Camp tier'))
+  settings.troopers = false
+  ui.update(true)
+  assert.equal(find('label', 'Move speed'), undefined)
+  assert.ok(find('label', 'Camp tier'))
 })
 function accountService() {
   let read,

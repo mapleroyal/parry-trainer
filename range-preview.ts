@@ -6,6 +6,10 @@ import { clearRangeRings, drawRangeRings } from './range-rings'
 const handles = ['min', 'favored', 'max']
 let preview: { active: number; radii: number[]; expires: number } | undefined
 
+export function rangePreviewVisible(): boolean {
+  return preview !== undefined
+}
+
 export function clearRangePreview(): void {
   if (!preview) return
   preview = undefined

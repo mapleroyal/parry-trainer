@@ -19,11 +19,14 @@ export function arenaHud(score: Score, draining: boolean, banner: boolean): Chil
     phase === 'countdown' && text(`${count('SessionRemaining') || 'GO'}`, bannerStyle),
     phase === 'running' && row([
       stat(score.SessionMode === 'timer' ? 'Time left' : 'Elapsed', clock(count(score.SessionMode === 'timer' ? 'SessionRemaining' : 'SessionElapsed'))),
-      stat('Parries', `${score.SessionParries}/${score.SessionHeavies} · ${score.SessionHits} hit`),
+      stat('Parries', `${score.SessionParries}/${score.SessionHeavies}`),
+      stat('Hits taken', count('SessionHitLimit') ? `${score.SessionHits}/${score.SessionHitLimit}` : String(score.SessionHits)),
       stat('Trooper souls', `${score.LaneSecured} secured · ${score.LaneMissed} missed`),
       stat('Camp souls', `${score.CampSecured} secured · ${score.CampMissed} missed`),
-    ], { horizontalAlign: 'center', y: 18 }),
-    draining && text('Move to stop the health drain', { horizontalAlign: 'center', verticalAlign: 'center', y: 85, color: palette.red, bold: true }),
+      count('SessionGoal') > 0 && stat('Parry goal', `${score.SessionParries}/${score.SessionGoal}`),
+      count('SessionSoulGoal') > 0 && stat('Soul goal', `${score.SessionSouls}/${score.SessionSoulGoal}`),
+    ], { horizontalAlign: 'center', verticalAlign: 'top', y: 18 }),
+    draining && text("DON'T STAND STILL", { horizontalAlign: 'center', verticalAlign: 'center', y: 85, color: palette.red, bold: true }),
     banner && text(outcome(score), { ...bannerStyle, color: outcome(score) === 'Victory' ? palette.green : palette.red }),
   ] }, 'arena-hud')
 }
