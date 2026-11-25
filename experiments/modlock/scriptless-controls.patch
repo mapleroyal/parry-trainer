@@ -1,0 +1,1600 @@
+diff --git a/docs/content/guides/interfaces.mdx b/docs/content/guides/interfaces.mdx
+index 6c44e02..c2bd157 100644
+--- a/docs/content/guides/interfaces.mdx
++++ b/docs/content/guides/interfaces.mdx
+@@ -104,7 +104,7 @@ capitalizes it. In Go, `toast` with seconds is `ToastFor`, and `uiSound` is
+ | `show(player, element)`, `hide(player)`        | Show a player an interface written in JSX, or remove it.                                                                                           |
+ | `toast(player, text, seconds?)`                | Show a player a short notice that fades.                                                                                                           |
+ | `uiSound(player, sound, { seconds?, delay? })` | Play a game sound event to one player once, hero or not; `seconds` stops it early and `delay` plays it later, so one draw can time a run of ticks. |
+-| `hideHud(player, parts)`                       | Hide parts of the game's HUD, such as `'topBar'`, `'minimap'`, `'minimapPlayers'`, `'inventory'`, `'crosshair'` or `'all'`; `[]` shows them again. |
++| `hideHud(player, parts)`                       | Hide parts of the game's HUD, such as `'topBar'`, `'minimap'`, `'minimapPlayers'`, `'inventory'`, `'crosshair'`, `'stunNotices'` or `'all'`; `[]` shows them again. |
+ | `hideHudForAll(parts)`                         | Hide parts of the game's HUD from every player, those who join later too. TypeScript only.                                                         |
+ | `showChatLines(options?)`                      | Show chat lines as subtitles above the ability bar, with the speaker's portrait and name. TypeScript only.                                         |
+ | `freeCursor(player, free)`                     | Show the mouse cursor without Tab, so the player can click; `false` gives the mouse back to aiming.                                                |
+diff --git a/js/src/ui.ts b/js/src/ui.ts
+index d17d8e1..6b5ba81 100644
+--- a/js/src/ui.ts
++++ b/js/src/ui.ts
+@@ -348,6 +348,7 @@ export interface Style {
+  * Broker's window, 'minimapPlayers' every player's icon on the minimap, the
+  * player's own included, 'inventory' the purchased items beside the stats,
+  * 'crosshair' the crosshair with its clip ring, ammo count and stamina pips,
++ * 'stunNotices' the status-impact cards for stunning a target,
+  * and 'all' the whole HUD but the mods' own interfaces, the game's tooltips
+  * and its chat, for a screen that takes the player's whole view. Whatever a
+  * part does not name stays.
+@@ -367,6 +368,7 @@ export type HudPart =
+   | 'minimapPlayers'
+   | 'inventory'
+   | 'crosshair'
++  | 'stunNotices'
+   | 'all'
+ 
+ /** Child is anything an element may hold. Text becomes a label. */
+@@ -696,6 +698,10 @@ export declare namespace JSX {
+     avatar: AvatarProps & IntrinsicAttributes
+     entry: EntryProps & IntrinsicAttributes
+     slider: SliderProps & IntrinsicAttributes
++    /** Observes changes to the player's native Detail View, including remapped input. */
++    detailView: {
++      onChange: (player: Player, open: boolean) => void
++    } & IntrinsicAttributes
+     toggle: ToggleProps & IntrinsicAttributes
+     dropdown: DropdownProps & IntrinsicAttributes
+   }
+@@ -1656,6 +1662,7 @@ function intrinsic(layout: Layout, child: UiElement, at: string): string[] {
+     case 'entry':
+     case 'slider':
+     case 'toggle':
++    case 'detailView':
+     case 'dropdown':
+       input(layout, node, child.type, props)
+       break
+@@ -1750,7 +1757,7 @@ function classes(names: string | undefined): string[] | undefined {
+ function input(
+   layout: Layout,
+   node: Node,
+-  kind: 'entry' | 'slider' | 'toggle' | 'dropdown',
++  kind: 'entry' | 'slider' | 'toggle' | 'dropdown' | 'detailView',
+   props: Props,
+ ): void {
+   // A disabled input's change runs nothing, whoever sends it.
+@@ -1787,6 +1794,9 @@ function input(
+         },
+       }
+       break
++    case 'detailView':
++      node.input = { case: 'detailView', value: true }
++      break
+     case 'toggle':
+       node.text = text(props.children)
+       node.input = { case: 'toggle', value: { on: props.on } }
+@@ -1961,6 +1971,7 @@ const hudParts = {
+   minimapPlayers: WireHudPart.MINIMAP_PLAYERS,
+   inventory: WireHudPart.INVENTORY,
+   crosshair: WireHudPart.CROSSHAIR,
++  stunNotices: WireHudPart.STUN_NOTICES,
+   all: WireHudPart.ALL,
+ } as const
+ 
+diff --git a/js/test/ui.test.ts b/js/test/ui.test.ts
+index bb942c4..884f046 100644
+--- a/js/test/ui.test.ts
++++ b/js/test/ui.test.ts
+@@ -102,12 +102,13 @@ test('a redraw sends only the nodes that changed, under their first ids', () =>
+ 
+   // Hiding parts of the game's HUD changes only the root, which lists them,
+   // and an empty list shows them again.
+-  hideHud(player, ['ownHealth', 'levelUp'])
++  hideHud(player, ['ownHealth', 'levelUp', 'stunNotices'])
+   const hidden = sent.at(-1)!.change!
+   expect(hidden.set!.map((node) => node.id ?? '')).toEqual([''])
+   expect(hidden.set![0]!.hideHud).toEqual([
+     HudPart.OWN_HEALTH,
+     HudPart.LEVEL_UP,
++    HudPart.STUN_NOTICES,
+   ])
+   hideHud(player, ['souls', 'minimap', 'abilities'])
+   expect(sent.at(-1)!.change!.set![0]!.hideHud).toEqual([
+diff --git a/luau/modlock/init.luau b/luau/modlock/init.luau
+index 6897641..b5b63d1 100644
+--- a/luau/modlock/init.luau
++++ b/luau/modlock/init.luau
+@@ -3063,6 +3063,8 @@ local HudPart: { [any]: any } = {
+ 	inventory = 14,
+ 	[15] = "crosshair",
+ 	crosshair = 15,
++	[16] = "stun_notices",
++	stun_notices = 16,
+ }
+ 
+ -- Scaling holds the wire names of the interface enum Scaling.
+diff --git a/luau/modlock/ui.luau b/luau/modlock/ui.luau
+index 2a7a66b..5a5a554 100644
+--- a/luau/modlock/ui.luau
++++ b/luau/modlock/ui.luau
+@@ -218,6 +218,7 @@ export type HudPart =
+ 	| "minimapPlayers"
+ 	| "inventory"
+ 	| "crosshair"
++	| "stun_notices"
+ 	| "all"
+ 
+ -- Element is one element of an interface, as its function builds it.
+diff --git a/mod/ui/encode.go b/mod/ui/encode.go
+index 6465d55..92b66f3 100644
+--- a/mod/ui/encode.go
++++ b/mod/ui/encode.go
+@@ -450,6 +450,8 @@ func hudPart(value HudPart) uipb.HudPart {
+ 		return uipb.HudPart_HUD_PART_INVENTORY
+ 	case Crosshair:
+ 		return uipb.HudPart_HUD_PART_CROSSHAIR
++	case StunNotices:
++		return uipb.HudPart_HUD_PART_STUN_NOTICES
+ 	case All:
+ 		return uipb.HudPart_HUD_PART_ALL
+ 	}
+diff --git a/mod/ui/names.go b/mod/ui/names.go
+index 261220e..c357cc2 100644
+--- a/mod/ui/names.go
++++ b/mod/ui/names.go
+@@ -189,6 +189,8 @@ const (
+ 	Inventory = "inventory"
+ 	// Crosshair is the crosshair with its clip ring, count and stamina pips.
+ 	Crosshair = "crosshair"
++	// StunNotices names the status-impact cards for stunning a target.
++	StunNotices = "stun_notices"
+ 	// All is the whole HUD but the mods' own interfaces, tooltips and chat.
+ 	All = "all"
+ )
+diff --git a/panorama/src/draw.ts b/panorama/src/draw.ts
+index 066c56d..6277d71 100644
+--- a/panorama/src/draw.ts
++++ b/panorama/src/draw.ts
+@@ -386,6 +386,7 @@ const controlTypes: Record<Control, string> = {
+   textEntry: 'TextEntry',
+   slider: 'Slider',
+   toggle: 'ToggleButton',
++  detailView: 'Panel',
+   dropdown: 'DropDown',
+ }
+ 
+@@ -667,6 +668,56 @@ export class Drawing {
+   /** following is true while the chat box's next read is scheduled. */
+   private following = false
+ 
++  // These observers own no focus and report only changes in the stock HUD.
++  private detailViews = new Map<
++    string,
++    { mod: string; id: string; generation: bigint; held?: boolean }
++  >()
++  private readingDetail = false
++  private detailSource?: Panel
++
++  private followDetailView(): void {
++    if (!this.change || !this.parent.IsValid()) return
++    if (!this.detailViews.size) {
++      if (this.detailSource?.IsValid()) this.detailSource.DeleteAsync(0)
++      this.detailSource = undefined
++      return
++    }
++    // Deadlock's GlobalClassListener mirrors the configured Detail View
++    // action on its parent, just as it does for the stock HUD layouts.
++    if (!this.detailSource?.IsValid()) {
++      this.detailSource = this.panorama.CreatePanel(
++        'GlobalClassListener',
++        this.parent,
++        'ModlockDetailViewListener',
++        { classes: 'gDetailView' },
++      )
++      this.detailSource.hittest = false
++    }
++    let held = false
++    for (
++      let panel: Panel | null | undefined = this.parent;
++      panel;
++      panel = panel.GetParent?.()
++    ) {
++      if (panel.BHasClass?.('gDetailView')) {
++        held = true
++        break
++      }
++    }
++    for (const current of this.detailViews.values()) {
++      if (current.held === held) continue
++      current.held = held
++      this.change(current.mod, current.id, { case: 'on', value: held })
++    }
++    if (this.readingDetail || !this.panorama.Schedule) return
++    this.readingDetail = true
++    this.panorama.Schedule(0.04, () => {
++      this.readingDetail = false
++      this.followDetailView()
++    })
++  }
++
+   constructor(
+     private readonly panorama: Panorama,
+     private readonly parent: Panel,
+@@ -707,6 +758,12 @@ export class Drawing {
+    */
+   release(): void {
+     // Drop locally owned input before notifying a departing layout.
++    for (const state of this.detailViews.values()) {
++      if (state.held)
++        this.change?.(state.mod, state.id, { case: 'on', value: false })
++    }
++    this.detailViews.clear()
++    this.followDetailView()
+     this.menus.close()
+     this.documents.cancel()
+     this.notifyUnloading(
+@@ -772,11 +829,21 @@ export class Drawing {
+ 
+     // Hide the nodes that hide in chat while the chat box is open.
+     this.inChat = []
+-    for (const { nodes } of this.mods.values()) {
+-      for (const each of nodes.values()) {
++    const previousDetail = this.detailViews
++    this.detailViews = new Map()
++    for (const [mod, { generation, nodes }] of this.mods) {
++      for (const [id, each] of nodes) {
+         if (each.hideInChat) this.inChat.push(each.panel)
++        if (each.control !== 'detailView' || each.disabled) continue
++        const key = mod + '/' + id
++        const old = previousDetail.get(key)
++        this.detailViews.set(
++          key,
++          old?.generation === generation ? old : { mod, id, generation },
++        )
+       }
+     }
++    this.followDetailView()
+     this.followChat()
+     this.menus.finish()
+     this.documents.check()
+@@ -1691,7 +1758,10 @@ export class Drawing {
+         !!each.hoverSound ||
+         /scroll/.test(style.overflow ?? '')
+     }
+-    if (kind === Kind.BUTTON || kind === Kind.INPUT) {
++    if (control === 'detailView') {
++      panel.visible = false
++      panel.hittest = false
++    } else if (kind === Kind.BUTTON || kind === Kind.INPUT) {
+       panel.enabled = !each.disabled
+     }
+     if (kind === Kind.LABEL) {
+diff --git a/panorama/src/guard.ts b/panorama/src/guard.ts
+index d9414ad..a49da21 100644
+--- a/panorama/src/guard.ts
++++ b/panorama/src/guard.ts
+@@ -39,6 +39,11 @@ export interface GuardPanel {
+ export interface GuardHost extends AbilityHost {
+   /** Schedule runs callback once after seconds, as $.Schedule does. */
+   Schedule(seconds: number, callback: () => void): void
++  /** Listen for a native impact taking its status class before its first paint. */
++  listenClasses?(
++    panel: GuardPanel,
++    handler: (changed: GuardPanel) => void,
++  ): void
+ }
+ 
+ /**
+@@ -49,6 +54,8 @@ export interface GuardHost extends AbilityHost {
+  * a panel with no inline value. The mark outlives the script, so a guard
+  * that starts again gives back what an earlier one hid.
+  */
++const STUN_HANDLER = 'modlock_stun_handler'
++const STUN_HIDDEN = 'modlock_stun_hidden'
+ export const HIDDEN_MARK = 'modlock_hidden'
+ 
+ /** TICK_SECONDS is the tick while anything is hidden. */
+@@ -168,6 +175,10 @@ export const finders: Partial<Record<HudPart, Finder>> = {
+       ?.FindChildrenWithClassTraverse('player') ?? [],
+   [HudPart.INVENTORY]: (hud) => ownPanel(hud, 'ModsContainer'),
+   // The ammo warnings sit beside the crosshair, not in it.
++  [HudPart.STUN_NOTICES]: (hud) => {
++    const parent = hud.FindChildTraverse('HudEventIndicatorsPanel')
++    return parent ? children(parent).filter(isStunNotice) : []
++  },
+   [HudPart.CROSSHAIR]: (hud) => ownPanel(hud, 'crosshair'),
+   [HudPart.ALL]: (hud, scope) => everything(hud, scope),
+ }
+@@ -255,6 +266,24 @@ const COLLAPSE = 'collapse'
+ /** SHEETS is the mark on a panel the guard gives back to its sheets. */
+ const SHEETS = 'sheets'
+ 
++function isStunNotice(panel: GuardPanel): boolean {
++  return (
++    panel.paneltype === 'CitadelHudEventIndicator' && panel.BHasClass('Stunned')
++  )
++}
++
++/** Record our own mark so a card reused for another status is restored. */
++function setStunNotice(panel: GuardPanel, hiding: boolean): void {
++  if (hiding && isStunNotice(panel)) {
++    if (panel.GetAttributeString(STUN_HIDDEN, '') === '')
++      panel.SetAttributeString(STUN_HIDDEN, '1')
++    hidePanel(panel)
++  } else if (panel.GetAttributeString(STUN_HIDDEN, '') !== '') {
++    panel.SetAttributeString(STUN_HIDDEN, '')
++    restorePanel(panel)
++  }
++}
++
+ /** recorded is the inline value a mark records the guard's collapse replaced. */
+ function recorded(mark: string): string | null {
+   return mark === 'visible' || mark === COLLAPSE ? mark : null
+@@ -313,6 +342,10 @@ export const ALL_MARK = 'modlock_hidden_all'
+  * resident each hold one, so both find, mark and give back the same panels.
+  */
+ export class HudParts {
++  private readonly stunToken = String(Math.random())
++  private stunParent: GuardPanel | null = null
++  private hidingStuns = false
++
+   /**
+    * walked holds the whole HUD's panels from the last walk, those a named
+    * part claims among them, and when.
+@@ -331,10 +364,42 @@ export class HudParts {
+     private readonly hud: GuardPanel,
+     private readonly now: () => number,
+     private readonly kept: readonly GuardPanel[] = [],
++    private readonly listenClasses?: GuardHost['listenClasses'],
+   ) {}
+ 
++  private stunNotices(hiding: boolean): void {
++    const parent = this.hud.FindChildTraverse('HudEventIndicatorsPanel')
++    if (this.stunParent !== parent && this.stunParent?.IsValid()) {
++      for (const impact of children(this.stunParent))
++        setStunNotice(impact, false)
++    }
++    this.stunParent = parent
++    this.hidingStuns = hiding
++    if (!parent) return
++
++    // Native Panorama keeps a registered handler for the panel's lifetime.
++    // Supersede a previous guard and install at most once per panel and guard.
++    const owner = parent.GetAttributeString(STUN_HANDLER, '')
++    if (hiding && owner !== this.stunToken && this.listenClasses) {
++      parent.SetAttributeString(STUN_HANDLER, this.stunToken)
++      this.listenClasses(parent, (impact) => {
++        if (
++          !this.hidingStuns ||
++          this.stunParent !== parent ||
++          parent.GetAttributeString(STUN_HANDLER, '') !== this.stunToken
++        )
++          return
++        setStunNotice(impact, true)
++      })
++    } else if (!hiding && owner !== this.stunToken && owner !== '') {
++      parent.SetAttributeString(STUN_HANDLER, '')
++    }
++    for (const impact of children(parent)) setStunNotice(impact, hiding)
++  }
++
+   /** hide hides part's panels, the ones the game built since included. */
+   hide(part: HudPart): void {
++    if (part === HudPart.STUN_NOTICES) return this.stunNotices(true)
+     // A named part's panels go back to their sheets.
+     if (part !== HudPart.ALL) {
+       for (const panel of finders[part]?.(this.hud, this.scope(false)) ?? [])
+@@ -354,6 +419,7 @@ export class HudParts {
+    * earlier script's included.
+    */
+   restore(part: HudPart): void {
++    if (part === HudPart.STUN_NOTICES) return this.stunNotices(false)
+     if (part === HudPart.ALL) {
+       // Walk the whole HUD only while a guard hides it, then drop the mark.
+       // A named part's panel goes back to its sheets under any mark.
+@@ -455,7 +521,7 @@ export class StockGuard {
+   ) {
+     // A guard before this one may have left its marks; nothing is allowed
+     // yet, so they all go.
+-    this.parts = new HudParts(hud, () => host.now(), kept)
++    this.parts = new HudParts(hud, () => host.now(), kept, host.listenClasses)
+     this.parts.restoreAll()
+ 
+     // Handlers an earlier guard left on the bar and Tab act no more, and
+diff --git a/panorama/src/main.ts b/panorama/src/main.ts
+index 2ea5aaa..29c042f 100644
+--- a/panorama/src/main.ts
++++ b/panorama/src/main.ts
+@@ -109,6 +109,9 @@ const stock = new StockGuard(
+       $.Schedule(seconds, callback)
+     },
+     now: () => Date.now() / 1000,
++    listenClasses: (panel, handler) => {
++      $.RegisterEventHandler('StyleClassesChanged', panel as Panel, handler)
++    },
+     listen: (panel, handler) => {
+       $.RegisterEventHandler('Activated', panel as Panel, () => {
+         handler()
+diff --git a/panorama/src/renderer.test.ts b/panorama/src/renderer.test.ts
+index 9d49f9f..7004200 100644
+--- a/panorama/src/renderer.test.ts
++++ b/panorama/src/renderer.test.ts
+@@ -1184,6 +1184,45 @@ test('frees the cursor a root asks for and hands the keyboard back when it captu
+ })
+ 
+ /** gameHud builds the game's HUD with a panel for each part a test hides. */
++test('Detail View follows the stock action only while a mod observes it', () => {
++  const game = new FakePanel('CitadelHud', 'Hud')
++  const root = $.CreatePanel('Panel', game, 'ModlockUi')
++  const sent: string[] = []
++  const drawing = new Drawing(
++    $,
++    root,
++    () => {},
++    undefined,
++    (mod, id, value) => sent.push(inputCommand(mod, id, value)),
++  )
++  const view = screen(
++    { id: '', children: ['detail'] },
++    { id: 'detail', kind: 'KIND_INPUT', detailView: true },
++  )
++  drawing.draw(view)
++  expect(sent.splice(0)).toEqual(['modlockinput arena detail 0'])
++  const panel = root as unknown as FakePanel
++  expect(
++    panel.FindChildTraverse('ModlockDetailViewListener')?.properties?.classes,
++  ).toBe('gDetailView')
++  expect(panel.FindChildTraverse('ModlockUiNode')?.hittest).toBe(false)
++  panel.classes.push('gDetailView')
++  runScheduled()
++  drawing.draw(view)
++  runScheduled()
++  expect(sent).toEqual(['modlockinput arena detail 1'])
++  panel.classes.length = 0
++  runScheduled()
++  expect(sent).toEqual([
++    'modlockinput arena detail 1',
++    'modlockinput arena detail 0',
++  ])
++  drawing.draw(null)
++  panel.classes.push('gDetailView')
++  runScheduled()
++  expect(sent).toHaveLength(2)
++})
++
+ test("hides a node that hides in chat while the game's chat box is open", () => {
+   // Draw a lane that hides in chat beside a label that does not, in a HUD
+   // whose chat box is closed.
+@@ -1339,6 +1378,48 @@ function parts(...names: string[]) {
+   return hiddenParts(screen({ id: '', hideHud: names }))
+ }
+ 
++test('hides the first frame of a stun notice and restores a reused impact', () => {
++  const hud = gameHud()
++  const parent = hud.add(hud.game, 'HudEventIndicatorsPanel')
++  const playerStatus = hud.add(hud.game, 'player_status', 'Stunned')
++  const callbacks: ((panel: GuardPanel) => void)[] = []
++  const host = {
++    ...clock(),
++    listenClasses: (_: GuardPanel, handler: (panel: GuardPanel) => void) =>
++      callbacks.push(handler),
++  }
++  const stock = new StockGuard(hud.game, host)
++  stock.screen(parts('HUD_PART_STUN_NOTICES'))
++  const impact = $.CreatePanel(
++    'CitadelHudEventIndicator',
++    parent,
++    '',
++  ) as unknown as FakePanel
++  impact.classes = ['Stunned']
++  callbacks[0]!(impact)
++  expect(impact.visible).toBe(false)
++  expect(playerStatus.visible).toBe(true)
++  impact.classes = ['Silenced']
++  callbacks[0]!(impact)
++  expect(impact.visible).toBe(true)
++  impact.classes = ['Stunned']
++  callbacks[0]!(impact)
++  stock.screen([])
++  callbacks[0]!(impact)
++  expect(impact.visible).toBe(true)
++  stock.screen(parts('HUD_PART_STUN_NOTICES'))
++  expect(callbacks).toHaveLength(1)
++  expect(impact.visible).toBe(false)
++  const next = new StockGuard(hud.game, host)
++  callbacks[0]!(impact)
++  expect(impact.visible).toBe(true)
++  next.screen(parts('HUD_PART_STUN_NOTICES'))
++  expect(impact.visible).toBe(false)
++  next.leave()
++  callbacks[1]!(impact)
++  expect(impact.visible).toBe(true)
++})
++
+ test("hides the game's HUD parts while a live screen claims them", () => {
+   const hud = gameHud()
+   const host = clock()
+diff --git a/python/modlock/__init__.py b/python/modlock/__init__.py
+index 27b7982..0d41ac0 100644
+--- a/python/modlock/__init__.py
++++ b/python/modlock/__init__.py
+@@ -774,6 +774,8 @@ _HudPart: dict[Any, Any] = {
+     "inventory": 14,
+     15: "crosshair",
+     "crosshair": 15,
++    16: "stun_notices",
++    "stun_notices": 16,
+ }
+ 
+ 
+diff --git a/python/modlock/ui.py b/python/modlock/ui.py
+index b6af800..b855259 100644
+--- a/python/modlock/ui.py
++++ b/python/modlock/ui.py
+@@ -257,6 +257,7 @@ type HudPart = Literal[
+     "minimap_players",
+     "inventory",
+     "crosshair",
++    "stun_notices",
+     "all",
+ ]
+ 
+diff --git a/src/wasm/ui.cc b/src/wasm/ui.cc
+index e994c98..6803de0 100644
+--- a/src/wasm/ui.cc
++++ b/src/wasm/ui.cc
+@@ -724,6 +724,7 @@ std::expected<ui::UiInputEvent, std::string> UiTrees::Input(int32_t slot, std::s
+       event.set_number(Fit(number, shown.min, shown.max, shown.step));
+       break;
+     }
++    case ui::Node::kDetailView:
+     case ui::Node::kToggle:
+       if (value != "0" && value != "1") {
+         return std::unexpected("input " + name + " takes 1 or 0");
+diff --git a/src/wasm/ui/ui.pb.cc b/src/wasm/ui/ui.pb.cc
+index 5753b48..cb66107 100644
+--- a/src/wasm/ui/ui.pb.cc
++++ b/src/wasm/ui/ui.pb.cc
+@@ -1080,7 +1080,7 @@ const ::uint32_t
+         0x085, // bitmap
+         PROTOBUF_FIELD_OFFSET(::modlock::wasm::ui::Node, _impl_._has_bits_),
+         PROTOBUF_FIELD_OFFSET(::modlock::wasm::ui::Node, _impl_._oneof_case_[0]),
+-        48, // hasbit index offset
++        49, // hasbit index offset
+         PROTOBUF_FIELD_OFFSET(::modlock::wasm::ui::Node, _impl_.id_),
+         PROTOBUF_FIELD_OFFSET(::modlock::wasm::ui::Node, _impl_.kind_),
+         PROTOBUF_FIELD_OFFSET(::modlock::wasm::ui::Node, _impl_.children_),
+@@ -1106,6 +1106,7 @@ const ::uint32_t
+         PROTOBUF_FIELD_OFFSET(::modlock::wasm::ui::Node, _impl_.input_),
+         PROTOBUF_FIELD_OFFSET(::modlock::wasm::ui::Node, _impl_.input_),
+         PROTOBUF_FIELD_OFFSET(::modlock::wasm::ui::Node, _impl_.input_),
++        PROTOBUF_FIELD_OFFSET(::modlock::wasm::ui::Node, _impl_.input_),
+         PROTOBUF_FIELD_OFFSET(::modlock::wasm::ui::Node, _impl_.token_),
+         PROTOBUF_FIELD_OFFSET(::modlock::wasm::ui::Node, _impl_.variables_),
+         PROTOBUF_FIELD_OFFSET(::modlock::wasm::ui::Node, _impl_.steam_id_),
+@@ -1150,6 +1151,7 @@ const ::uint32_t
+         ~0u,
+         ~0u,
+         ~0u,
++        ~0u,
+         15,
+         31,
+         25,
+@@ -1575,37 +1577,37 @@ static const ::_pbi::MigrationSchema
+     schemas[] ABSL_ATTRIBUTE_SECTION_VARIABLE(protodesc_cold) = {
+         {0, sizeof(::modlock::wasm::ui::Node_VariablesEntry_DoNotUse)},
+         {7, sizeof(::modlock::wasm::ui::Node)},
+-        {98, sizeof(::modlock::wasm::ui::Clock)},
+-        {111, sizeof(::modlock::wasm::ui::AbilityRow)},
+-        {124, sizeof(::modlock::wasm::ui::ShownAbility)},
+-        {133, sizeof(::modlock::wasm::ui::Cue)},
+-        {144, sizeof(::modlock::wasm::ui::Menu)},
+-        {153, sizeof(::modlock::wasm::ui::DocumentInput)},
+-        {162, sizeof(::modlock::wasm::ui::TextEntry)},
+-        {171, sizeof(::modlock::wasm::ui::Slider)},
+-        {184, sizeof(::modlock::wasm::ui::Wheel)},
+-        {191, sizeof(::modlock::wasm::ui::Toggle)},
+-        {196, sizeof(::modlock::wasm::ui::Dropdown)},
+-        {203, sizeof(::modlock::wasm::ui::Cycle)},
+-        {212, sizeof(::modlock::wasm::ui::Style)},
+-        {309, sizeof(::modlock::wasm::ui::Clip)},
+-        {314, sizeof(::modlock::wasm::ui::ClipRect)},
+-        {325, sizeof(::modlock::wasm::ui::ClipRadial)},
+-        {336, sizeof(::modlock::wasm::ui::Gradient)},
+-        {343, sizeof(::modlock::wasm::ui::GradientStop)},
+-        {350, sizeof(::modlock::wasm::ui::Shadow)},
+-        {365, sizeof(::modlock::wasm::ui::Transform)},
+-        {382, sizeof(::modlock::wasm::ui::Transition)},
+-        {393, sizeof(::modlock::wasm::ui::Curve)},
+-        {404, sizeof(::modlock::wasm::ui::Length)},
+-        {411, sizeof(::modlock::wasm::ui::Edges)},
+-        {422, sizeof(::modlock::wasm::ui::Change)},
+-        {433, sizeof(::modlock::wasm::ui::Tree)},
+-        {446, sizeof(::modlock::wasm::ui::Region)},
+-        {457, sizeof(::modlock::wasm::ui::Screen)},
+-        {462, sizeof(::modlock::wasm::ui::UiPressEvent)},
+-        {473, sizeof(::modlock::wasm::ui::UiInputEvent)},
+-        {492, sizeof(::modlock::wasm::ui::UiRequest)},
++        {100, sizeof(::modlock::wasm::ui::Clock)},
++        {113, sizeof(::modlock::wasm::ui::AbilityRow)},
++        {126, sizeof(::modlock::wasm::ui::ShownAbility)},
++        {135, sizeof(::modlock::wasm::ui::Cue)},
++        {146, sizeof(::modlock::wasm::ui::Menu)},
++        {155, sizeof(::modlock::wasm::ui::DocumentInput)},
++        {164, sizeof(::modlock::wasm::ui::TextEntry)},
++        {173, sizeof(::modlock::wasm::ui::Slider)},
++        {186, sizeof(::modlock::wasm::ui::Wheel)},
++        {193, sizeof(::modlock::wasm::ui::Toggle)},
++        {198, sizeof(::modlock::wasm::ui::Dropdown)},
++        {205, sizeof(::modlock::wasm::ui::Cycle)},
++        {214, sizeof(::modlock::wasm::ui::Style)},
++        {311, sizeof(::modlock::wasm::ui::Clip)},
++        {316, sizeof(::modlock::wasm::ui::ClipRect)},
++        {327, sizeof(::modlock::wasm::ui::ClipRadial)},
++        {338, sizeof(::modlock::wasm::ui::Gradient)},
++        {345, sizeof(::modlock::wasm::ui::GradientStop)},
++        {352, sizeof(::modlock::wasm::ui::Shadow)},
++        {367, sizeof(::modlock::wasm::ui::Transform)},
++        {384, sizeof(::modlock::wasm::ui::Transition)},
++        {395, sizeof(::modlock::wasm::ui::Curve)},
++        {406, sizeof(::modlock::wasm::ui::Length)},
++        {413, sizeof(::modlock::wasm::ui::Edges)},
++        {424, sizeof(::modlock::wasm::ui::Change)},
++        {435, sizeof(::modlock::wasm::ui::Tree)},
++        {448, sizeof(::modlock::wasm::ui::Region)},
++        {459, sizeof(::modlock::wasm::ui::Screen)},
++        {464, sizeof(::modlock::wasm::ui::UiPressEvent)},
++        {475, sizeof(::modlock::wasm::ui::UiInputEvent)},
++        {494, sizeof(::modlock::wasm::ui::UiRequest)},
+ };
+ static const ::_pb::Message* PROTOBUF_NONNULL const file_default_instances[] = {
+     &::modlock::wasm::ui::_Node_VariablesEntry_DoNotUse_default_instance_._instance,
+@@ -1645,7 +1647,7 @@ static const ::_pb::Message* PROTOBUF_NONNULL const file_default_instances[] = {
+ const char descriptor_table_protodef_github_2ecom_2fparalin_2fmodlock_2fsrc_2fwasm_2fui_2fui_2eproto[] ABSL_ATTRIBUTE_SECTION_VARIABLE(
+     protodesc_cold) = {
+     "\n/github.com/paralin/modlock/src/wasm/ui"
+-    "/ui.proto\022\017modlock.wasm.ui\"\252\n\n\004Node\022\n\n\002i"
++    "/ui.proto\022\017modlock.wasm.ui\"\301\n\n\004Node\022\n\n\002i"
+     "d\030\001 \001(\t\022#\n\004kind\030\002 \001(\0162\025.modlock.wasm.ui."
+     "Kind\022\020\n\010children\030\003 \003(\t\022\014\n\004text\030\004 \001(\t\022\r\n\005"
+     "image\030\005 \001(\t\022%\n\005style\030\006 \001(\0132\026.modlock.was"
+@@ -1662,187 +1664,189 @@ const char descriptor_table_protodef_github_2ecom_2fparalin_2fmodlock_2fsrc_2fwa
+     "sm.ui.TextEntryH\000\022)\n\006slider\030\024 \001(\0132\027.modl"
+     "ock.wasm.ui.SliderH\000\022)\n\006toggle\030\025 \001(\0132\027.m"
+     "odlock.wasm.ui.ToggleH\000\022-\n\010dropdown\030\026 \001("
+-    "\0132\031.modlock.wasm.ui.DropdownH\000\022\r\n\005token\030"
+-    "\027 \001(\t\0227\n\tvariables\030\030 \003(\0132$.modlock.wasm."
+-    "ui.Node.VariablesEntry\022\020\n\010steam_id\030\031 \001(\006"
+-    "\022%\n\005enter\030\032 \001(\0132\026.modlock.wasm.ui.Style\022"
+-    "$\n\004exit\030\033 \001(\0132\026.modlock.wasm.ui.Style\022%\n"
+-    "\005cycle\030\034 \001(\0132\026.modlock.wasm.ui.Cycle\022\017\n\007"
+-    "classes\030\035 \003(\t\022\016\n\006sheets\030\036 \003(\t\022\023\n\013free_cu"
+-    "rsor\030\037 \001(\010\022\030\n\020free_cursor_asks\030! \001(\r\022\"\n\004"
+-    "cues\030$ \003(\0132\024.modlock.wasm.ui.Cue\022\033\n\023abil"
+-    "ity_bar_presses\030% \001(\010\0224\n\017ability_display"
+-    "\030& \003(\0132\033.modlock.wasm.ui.AbilityRow\022%\n\005c"
+-    "lock\030\' \001(\0132\026.modlock.wasm.ui.Clock\022\024\n\014hi"
+-    "de_in_chat\030( \001(\010\022#\n\004menu\030) \001(\0132\025.modlock"
+-    ".wasm.ui.Menu\0226\n\016document_input\030* \001(\0132\036."
+-    "modlock.wasm.ui.DocumentInput\022\025\n\rdocumen"
+-    "t_text\030+ \001(\t\0320\n\016VariablesEntry\022\013\n\003key\030\001 "
+-    "\001(\t\022\r\n\005value\030\002 \001(\t:\0028\001B\007\n\005input\"o\n\005Clock"
+-    "\022\017\n\007seconds\030\001 \001(\001\022\n\n\002up\030\002 \001(\010\022\016\n\006paused\030"
+-    "\003 \001(\010\022,\n\006format\030\004 \001(\0162\034.modlock.wasm.ui."
+-    "ClockFormat\022\013\n\003run\030\005 \001(\r\"w\n\nAbilityRow\022\016"
+-    "\n\006player\030\001 \001(\r\022\014\n\004name\030\002 \001(\t\022\014\n\004hero\030\003 \001"
+-    "(\t\022\013\n\003own\030\004 \001(\010\0220\n\tabilities\030\005 \003(\0132\035.mod"
+-    "lock.wasm.ui.ShownAbility\"@\n\014ShownAbilit"
+-    "y\022\017\n\007ability\030\001 \001(\r\022\r\n\005image\030\002 \001(\t\022\020\n\010upg"
+-    "rades\030\003 \001(\r\"D\n\003Cue\022\016\n\006number\030\001 \001(\r\022\r\n\005so"
+-    "und\030\002 \001(\t\022\017\n\007seconds\030\003 \001(\002\022\r\n\005delay\030\004 \001("
+-    "\002\"Y\n\004Menu\022\'\n\004mode\030\001 \001(\0162\031.modlock.wasm.u"
+-    "i.MenuMode\022\022\n\nopen_label\030\002 \001(\t\022\024\n\014open_r"
+-    "equest\030\003 \001(\r\"K\n\rDocumentInput\022\023\n\013placeho"
+-    "lder\030\001 \001(\t\022\024\n\014submit_label\030\002 \001(\t\022\017\n\007cont"
+-    "rol\030\003 \001(\004\"B\n\tTextEntry\022\014\n\004text\030\001 \001(\t\022\023\n\013"
+-    "placeholder\030\002 \001(\t\022\022\n\nmax_length\030\003 \001(\r\"N\n"
+-    "\006Slider\022\r\n\005value\030\001 \001(\002\022\013\n\003min\030\002 \001(\002\022\013\n\003m"
+-    "ax\030\003 \001(\002\022\014\n\004step\030\004 \001(\002\022\r\n\005wheel\030\005 \001(\010\"(\n"
+-    "\005Wheel\022\r\n\005delta\030\001 \001(\002\022\020\n\010fraction\030\002 \001(\002\""
+-    "\024\n\006Toggle\022\n\n\002on\030\001 \001(\010\"-\n\010Dropdown\022\017\n\007opt"
+-    "ions\030\001 \003(\t\022\020\n\010selected\030\002 \001(\r\"N\n\005Cycle\022%\n"
+-    "\005style\030\001 \001(\0132\026.modlock.wasm.ui.Style\022\017\n\007"
+-    "seconds\030\002 \001(\002\022\r\n\005count\030\003 \001(\r\"\277\014\n\005Style\022&"
+-    "\n\005width\030\001 \001(\0132\027.modlock.wasm.ui.Length\022\'"
+-    "\n\006height\030\002 \001(\0132\027.modlock.wasm.ui.Length\022"
+-    "#\n\004flow\030\003 \001(\0162\025.modlock.wasm.ui.Flow\0220\n\020"
+-    "horizontal_align\030\004 \001(\0162\026.modlock.wasm.ui"
+-    ".Align\022.\n\016vertical_align\030\005 \001(\0162\026.modlock"
+-    ".wasm.ui.Align\022&\n\006margin\030\006 \001(\0132\026.modlock"
+-    ".wasm.ui.Edges\022\'\n\007padding\030\007 \001(\0132\026.modloc"
+-    "k.wasm.ui.Edges\022\022\n\nbackground\030\010 \001(\007\022\r\n\005c"
+-    "olor\030\t \001(\007\022\021\n\tfont_size\030\n \001(\002\022\014\n\004bold\030\013 "
+-    "\001(\010\022*\n\ntext_align\030\014 \001(\0162\026.modlock.wasm.u"
+-    "i.Align\022\025\n\rborder_radius\030\r \001(\002\022\024\n\007opacit"
+-    "y\030\016 \001(\002H\000\210\001\001\022#\n\004face\030\017 \001(\0162\025.modlock.was"
+-    "m.ui.Face\022\021\n\tuppercase\030\020 \001(\010\022\026\n\016letter_s"
+-    "pacing\030\021 \001(\002\022\016\n\006shadow\030\022 \001(\010\022\024\n\014border_w"
+-    "idth\030\023 \001(\002\022\024\n\014border_color\030\024 \001(\007\022\"\n\001x\030\025 "
+-    "\001(\0132\027.modlock.wasm.ui.Length\022\"\n\001y\030\026 \001(\0132"
+-    "\027.modlock.wasm.ui.Length\022*\n\tmin_width\030\027 "
+-    "\001(\0132\027.modlock.wasm.ui.Length\022*\n\tmax_widt"
+-    "h\030\030 \001(\0132\027.modlock.wasm.ui.Length\022+\n\nmin_"
+-    "height\030\031 \001(\0132\027.modlock.wasm.ui.Length\022+\n"
+-    "\nmax_height\030\032 \001(\0132\027.modlock.wasm.ui.Leng"
+-    "th\022\017\n\007z_index\030\033 \001(\005\022-\n\noverflow_x\030\034 \001(\0162"
+-    "\031.modlock.wasm.ui.Overflow\022-\n\noverflow_y"
+-    "\030\035 \001(\0162\031.modlock.wasm.ui.Overflow\022+\n\010gra"
+-    "dient\030\036 \001(\0132\031.modlock.wasm.ui.Gradient\022+"
+-    "\n\nbox_shadow\030\037 \001(\0132\027.modlock.wasm.ui.Sha"
+-    "dow\022,\n\013text_shadow\030  \001(\0132\027.modlock.wasm."
+-    "ui.Shadow\022\014\n\004tint\030! \001(\007\022\027\n\nsaturation\030\" "
+-    "\001(\002H\001\210\001\001\022\027\n\nbrightness\030# \001(\002H\002\210\001\001\022\025\n\010con"
+-    "trast\030$ \001(\002H\003\210\001\001\022\014\n\004blur\030% \001(\002\022\016\n\006italic"
+-    "\030& \001(\010\022\'\n\006weight\030\' \001(\0162\027.modlock.wasm.ui"
+-    ".Weight\022\023\n\013line_height\030( \001(\002\022\017\n\007no_wrap\030"
+-    ") \001(\010\0224\n\rtext_overflow\030* \001(\0162\035.modlock.w"
+-    "asm.ui.TextOverflow\022/\n\ndecoration\030+ \001(\0162"
+-    "\033.modlock.wasm.ui.Decoration\022-\n\ttransfor"
+-    "m\030, \001(\0132\032.modlock.wasm.ui.Transform\022/\n\nt"
+-    "ransition\030- \001(\0132\033.modlock.wasm.ui.Transi"
+-    "tion\022#\n\004clip\030. \001(\0132\025.modlock.wasm.ui.Cli"
+-    "p\022\014\n\004turn\030/ \001(\002B\n\n\010_opacityB\r\n\013_saturati"
+-    "onB\r\n\013_brightnessB\013\n\t_contrast\"i\n\004Clip\022)"
+-    "\n\004rect\030\001 \001(\0132\031.modlock.wasm.ui.ClipRectH"
+-    "\000\022-\n\006radial\030\002 \001(\0132\033.modlock.wasm.ui.Clip"
+-    "RadialH\000B\007\n\005shape\"D\n\010ClipRect\022\013\n\003top\030\001 \001"
+-    "(\002\022\r\n\005right\030\002 \001(\002\022\016\n\006bottom\030\003 \001(\002\022\014\n\004lef"
+-    "t\030\004 \001(\002\"r\n\nClipRadial\022\025\n\010center_x\030\001 \001(\002H"
+-    "\000\210\001\001\022\025\n\010center_y\030\002 \001(\002H\001\210\001\001\022\r\n\005start\030\003 \001"
+-    "(\002\022\r\n\005sweep\030\004 \001(\002B\013\n\t_center_xB\013\n\t_cente"
+-    "r_y\"g\n\010Gradient\022-\n\005shape\030\001 \001(\0162\036.modlock"
+-    ".wasm.ui.GradientShape\022,\n\005stops\030\002 \003(\0132\035."
+-    "modlock.wasm.ui.GradientStop\")\n\014Gradient"
+-    "Stop\022\n\n\002at\030\001 \001(\002\022\r\n\005color\030\002 \001(\007\"Z\n\006Shado"
+-    "w\022\t\n\001x\030\001 \001(\002\022\t\n\001y\030\002 \001(\002\022\014\n\004blur\030\003 \001(\002\022\016\n"
+-    "\006spread\030\004 \001(\002\022\r\n\005color\030\005 \001(\007\022\r\n\005inset\030\006 "
+-    "\001(\010\"\321\001\n\tTransform\022\023\n\013translate_x\030\001 \001(\002\022\023"
+-    "\n\013translate_y\030\002 \001(\002\022\024\n\007scale_x\030\003 \001(\002H\000\210\001"
+-    "\001\022\024\n\007scale_y\030\004 \001(\002H\001\210\001\001\022\016\n\006rotate\030\005 \001(\002\022"
+-    "\025\n\010origin_x\030\006 \001(\002H\002\210\001\001\022\025\n\010origin_y\030\007 \001(\002"
+-    "H\003\210\001\001B\n\n\010_scale_xB\n\n\010_scale_yB\013\n\t_origin"
+-    "_xB\013\n\t_origin_y\"|\n\nTransition\022\017\n\007seconds"
+-    "\030\001 \001(\002\022\r\n\005delay\030\002 \001(\002\022\'\n\006easing\030\003 \001(\0162\027."
+-    "modlock.wasm.ui.Easing\022%\n\005curve\030\004 \001(\0132\026."
+-    "modlock.wasm.ui.Curve\"7\n\005Curve\022\n\n\002x1\030\001 \001"
+-    "(\002\022\n\n\002y1\030\002 \001(\002\022\n\n\002x2\030\003 \001(\002\022\n\n\002y2\030\004 \001(\002\"^"
+-    "\n\006Length\022\020\n\006pixels\030\001 \001(\002H\000\022\021\n\007percent\030\002 "
+-    "\001(\002H\000\022\026\n\014fit_children\030\003 \001(\010H\000\022\016\n\004fill\030\004 "
+-    "\001(\002H\000B\007\n\005value\"A\n\005Edges\022\013\n\003top\030\001 \001(\002\022\r\n\005"
+-    "right\030\002 \001(\002\022\016\n\006bottom\030\003 \001(\002\022\014\n\004left\030\004 \001("
+-    "\002\"`\n\006Change\022\r\n\005reset\030\001 \001(\010\022\"\n\003set\030\002 \003(\0132"
+-    "\025.modlock.wasm.ui.Node\022\017\n\007removed\030\003 \003(\t\022"
+-    "\022\n\ngeneration\030\004 \001(\004\"\205\001\n\004Tree\022\013\n\003mod\030\001 \001("
+-    "\t\022$\n\005nodes\030\002 \003(\0132\025.modlock.wasm.ui.Node\022"
+-    "\'\n\006region\030\003 \001(\0132\027.modlock.wasm.ui.Region"
+-    "\022\r\n\005addon\030\004 \001(\t\022\022\n\ngeneration\030\005 \001(\004\"B\n\006R"
+-    "egion\022\014\n\004left\030\001 \001(\002\022\013\n\003top\030\002 \001(\002\022\r\n\005widt"
+-    "h\030\003 \001(\002\022\016\n\006height\030\004 \001(\002\".\n\006Screen\022$\n\005tre"
+-    "es\030\001 \003(\0132\025.modlock.wasm.ui.Tree\"M\n\014UiPre"
+-    "ssEvent\022\016\n\006player\030\001 \001(\005\022\014\n\004node\030\002 \001(\t\022\016\n"
+-    "\006action\030\003 \001(\t\022\017\n\007payload\030\004 \001(\t\"\240\001\n\014UiInp"
+-    "utEvent\022\016\n\006player\030\001 \001(\005\022\014\n\004node\030\002 \001(\t\022\016\n"
+-    "\004text\030\003 \001(\tH\000\022\020\n\006number\030\004 \001(\002H\000\022\014\n\002on\030\005 "
+-    "\001(\010H\000\022\020\n\006choice\030\006 \001(\rH\000\022\'\n\005wheel\030\007 \001(\0132\026"
+-    ".modlock.wasm.ui.WheelH\000B\007\n\005value\"D\n\tUiR"
+-    "equest\022\016\n\006player\030\001 \001(\005\022\'\n\006change\030\002 \001(\0132\027"
+-    ".modlock.wasm.ui.Change*Z\n\013ClockFormat\022\030"
+-    "\n\024CLOCK_FORMAT_MINUTES\020\000\022\030\n\024CLOCK_FORMAT"
+-    "_SECONDS\020\001\022\027\n\023CLOCK_FORMAT_TENTHS\020\002*\230\001\n\007"
+-    "Scaling\022\023\n\017SCALING_DEFAULT\020\000\022\017\n\013SCALING_"
+-    "FIT\020\001\022\021\n\rSCALING_COVER\020\002\022\023\n\017SCALING_STRE"
+-    "TCH\020\003\022\025\n\021SCALING_FIT_WIDTH\020\004\022\026\n\022SCALING_"
+-    "FIT_HEIGHT\020\005\022\020\n\014SCALING_NONE\020\006*\215\001\n\010HeroL"
+-    "ook\022\023\n\017HERO_LOOK_SMALL\020\000\022\022\n\016HERO_LOOK_CA"
+-    "RD\020\001\022\022\n\016HERO_LOOK_ICON\020\002\022\026\n\022HERO_LOOK_VE"
+-    "RTICAL\020\003\022\025\n\021HERO_LOOK_TOP_BAR\020\004\022\025\n\021HERO_"
+-    "LOOK_MINIMAP\020\005*\374\002\n\007HudPart\022\024\n\020HUD_PART_U"
+-    "NKNOWN\020\000\022\025\n\021HUD_PART_LEVEL_UP\020\001\022\027\n\023HUD_P"
+-    "ART_OWN_HEALTH\020\002\022\024\n\020HUD_PART_TOP_BAR\020\003\022\021"
+-    "\n\rHUD_PART_AMMO\020\004\022\022\n\016HUD_PART_SOULS\020\005\022\024\n"
+-    "\020HUD_PART_MINIMAP\020\006\022\026\n\022HUD_PART_ABILITIE"
+-    "S\020\007\022\023\n\017HUD_PART_STATUS\020\010\022\022\n\016HUD_PART_STA"
+-    "TS\020\t\022\030\n\024HUD_PART_HERO_PICKER\020\n\022\035\n\031HUD_PA"
+-    "RT_BROKER_COUNTDOWN\020\013\022\020\n\014HUD_PART_ALL\020\014\022"
+-    "\034\n\030HUD_PART_MINIMAP_PLAYERS\020\r\022\026\n\022HUD_PAR"
+-    "T_INVENTORY\020\016\022\026\n\022HUD_PART_CROSSHAIR\020\017*\365\001"
+-    "\n\004Kind\022\016\n\nKIND_PANEL\020\000\022\016\n\nKIND_LABEL\020\001\022\016"
+-    "\n\nKIND_IMAGE\020\002\022\017\n\013KIND_BUTTON\020\003\022\017\n\013KIND_"
+-    "LAYOUT\020\004\022\016\n\nKIND_ROUTE\020\005\022\023\n\017KIND_HERO_IM"
+-    "AGE\020\006\022\016\n\nKIND_INPUT\020\007\022\017\n\013KIND_AVATAR\020\010\022\r"
+-    "\n\tKIND_MENU\020\t\022\023\n\017KIND_MENU_CLOSE\020\n\022\027\n\023KI"
+-    "ND_DOCUMENT_INPUT\020\013\022\030\n\024KIND_DOCUMENT_OUT"
+-    "PUT\020\014*J\n\010MenuMode\022\024\n\020MENU_MODE_MANUAL\020\000\022"
+-    "\024\n\020MENU_MODE_TOGGLE\020\001\022\022\n\016MENU_MODE_HOLD\020"
+-    "\002*p\n\010Overflow\022\024\n\020OVERFLOW_DEFAULT\020\000\022\023\n\017O"
+-    "VERFLOW_SQUISH\020\001\022\021\n\rOVERFLOW_CLIP\020\002\022\023\n\017O"
+-    "VERFLOW_SCROLL\020\003\022\021\n\rOVERFLOW_SHOW\020\004*\215\001\n\r"
+-    "GradientShape\022\027\n\023GRADIENT_SHAPE_DOWN\020\000\022\030"
+-    "\n\024GRADIENT_SHAPE_RIGHT\020\001\022\025\n\021GRADIENT_SHA"
+-    "PE_UP\020\002\022\027\n\023GRADIENT_SHAPE_LEFT\020\003\022\031\n\025GRAD"
+-    "IENT_SHAPE_RADIAL\020\004*\236\001\n\006Weight\022\022\n\016WEIGHT"
+-    "_DEFAULT\020\000\022\017\n\013WEIGHT_THIN\020\001\022\020\n\014WEIGHT_LI"
+-    "GHT\020\002\022\021\n\rWEIGHT_NORMAL\020\003\022\021\n\rWEIGHT_MEDIU"
+-    "M\020\004\022\024\n\020WEIGHT_SEMI_BOLD\020\005\022\017\n\013WEIGHT_BOLD"
+-    "\020\006\022\020\n\014WEIGHT_BLACK\020\007*w\n\014TextOverflow\022\031\n\025"
+-    "TEXT_OVERFLOW_DEFAULT\020\000\022\032\n\026TEXT_OVERFLOW"
+-    "_ELLIPSIS\020\001\022\030\n\024TEXT_OVERFLOW_SHRINK\020\002\022\026\n"
+-    "\022TEXT_OVERFLOW_CLIP\020\003*R\n\nDecoration\022\023\n\017D"
+-    "ECORATION_NONE\020\000\022\030\n\024DECORATION_UNDERLINE"
+-    "\020\001\022\025\n\021DECORATION_STRIKE\020\002*\\\n\006Easing\022\023\n\017E"
+-    "ASING_EASE_OUT\020\000\022\022\n\016EASING_EASE_IN\020\001\022\026\n\022"
+-    "EASING_EASE_IN_OUT\020\002\022\021\n\rEASING_LINEAR\020\003*"
+-    "G\n\004Face\022\020\n\014FACE_DEFAULT\020\000\022\r\n\tFACE_BODY\020\001"
+-    "\022\016\n\nFACE_BLOCK\020\002\022\016\n\nFACE_SERIF\020\003*]\n\004Flow"
+-    "\022\r\n\tFLOW_NONE\020\000\022\r\n\tFLOW_DOWN\020\001\022\016\n\nFLOW_R"
+-    "IGHT\020\002\022\022\n\016FLOW_DOWN_WRAP\020\003\022\023\n\017FLOW_RIGHT"
+-    "_WRAP\020\004*9\n\005Align\022\017\n\013ALIGN_START\020\000\022\020\n\014ALI"
+-    "GN_CENTER\020\001\022\r\n\tALIGN_END\020\002B+Z)github.com"
+-    "/paralin/modlock/src/wasm/ui;uib\006proto3"
++    "\0132\031.modlock.wasm.ui.DropdownH\000\022\025\n\013detail"
++    "_view\030, \001(\010H\000\022\r\n\005token\030\027 \001(\t\0227\n\tvariable"
++    "s\030\030 \003(\0132$.modlock.wasm.ui.Node.Variables"
++    "Entry\022\020\n\010steam_id\030\031 \001(\006\022%\n\005enter\030\032 \001(\0132\026"
++    ".modlock.wasm.ui.Style\022$\n\004exit\030\033 \001(\0132\026.m"
++    "odlock.wasm.ui.Style\022%\n\005cycle\030\034 \001(\0132\026.mo"
++    "dlock.wasm.ui.Cycle\022\017\n\007classes\030\035 \003(\t\022\016\n\006"
++    "sheets\030\036 \003(\t\022\023\n\013free_cursor\030\037 \001(\010\022\030\n\020fre"
++    "e_cursor_asks\030! \001(\r\022\"\n\004cues\030$ \003(\0132\024.modl"
++    "ock.wasm.ui.Cue\022\033\n\023ability_bar_presses\030%"
++    " \001(\010\0224\n\017ability_display\030& \003(\0132\033.modlock."
++    "wasm.ui.AbilityRow\022%\n\005clock\030\' \001(\0132\026.modl"
++    "ock.wasm.ui.Clock\022\024\n\014hide_in_chat\030( \001(\010\022"
++    "#\n\004menu\030) \001(\0132\025.modlock.wasm.ui.Menu\0226\n\016"
++    "document_input\030* \001(\0132\036.modlock.wasm.ui.D"
++    "ocumentInput\022\025\n\rdocument_text\030+ \001(\t\0320\n\016V"
++    "ariablesEntry\022\013\n\003key\030\001 \001(\t\022\r\n\005value\030\002 \001("
++    "\t:\0028\001B\007\n\005input\"o\n\005Clock\022\017\n\007seconds\030\001 \001(\001"
++    "\022\n\n\002up\030\002 \001(\010\022\016\n\006paused\030\003 \001(\010\022,\n\006format\030\004"
++    " \001(\0162\034.modlock.wasm.ui.ClockFormat\022\013\n\003ru"
++    "n\030\005 \001(\r\"w\n\nAbilityRow\022\016\n\006player\030\001 \001(\r\022\014\n"
++    "\004name\030\002 \001(\t\022\014\n\004hero\030\003 \001(\t\022\013\n\003own\030\004 \001(\010\0220"
++    "\n\tabilities\030\005 \003(\0132\035.modlock.wasm.ui.Show"
++    "nAbility\"@\n\014ShownAbility\022\017\n\007ability\030\001 \001("
++    "\r\022\r\n\005image\030\002 \001(\t\022\020\n\010upgrades\030\003 \001(\r\"D\n\003Cu"
++    "e\022\016\n\006number\030\001 \001(\r\022\r\n\005sound\030\002 \001(\t\022\017\n\007seco"
++    "nds\030\003 \001(\002\022\r\n\005delay\030\004 \001(\002\"Y\n\004Menu\022\'\n\004mode"
++    "\030\001 \001(\0162\031.modlock.wasm.ui.MenuMode\022\022\n\nope"
++    "n_label\030\002 \001(\t\022\024\n\014open_request\030\003 \001(\r\"K\n\rD"
++    "ocumentInput\022\023\n\013placeholder\030\001 \001(\t\022\024\n\014sub"
++    "mit_label\030\002 \001(\t\022\017\n\007control\030\003 \001(\004\"B\n\tText"
++    "Entry\022\014\n\004text\030\001 \001(\t\022\023\n\013placeholder\030\002 \001(\t"
++    "\022\022\n\nmax_length\030\003 \001(\r\"N\n\006Slider\022\r\n\005value\030"
++    "\001 \001(\002\022\013\n\003min\030\002 \001(\002\022\013\n\003max\030\003 \001(\002\022\014\n\004step\030"
++    "\004 \001(\002\022\r\n\005wheel\030\005 \001(\010\"(\n\005Wheel\022\r\n\005delta\030\001"
++    " \001(\002\022\020\n\010fraction\030\002 \001(\002\"\024\n\006Toggle\022\n\n\002on\030\001"
++    " \001(\010\"-\n\010Dropdown\022\017\n\007options\030\001 \003(\t\022\020\n\010sel"
++    "ected\030\002 \001(\r\"N\n\005Cycle\022%\n\005style\030\001 \001(\0132\026.mo"
++    "dlock.wasm.ui.Style\022\017\n\007seconds\030\002 \001(\002\022\r\n\005"
++    "count\030\003 \001(\r\"\277\014\n\005Style\022&\n\005width\030\001 \001(\0132\027.m"
++    "odlock.wasm.ui.Length\022\'\n\006height\030\002 \001(\0132\027."
++    "modlock.wasm.ui.Length\022#\n\004flow\030\003 \001(\0162\025.m"
++    "odlock.wasm.ui.Flow\0220\n\020horizontal_align\030"
++    "\004 \001(\0162\026.modlock.wasm.ui.Align\022.\n\016vertica"
++    "l_align\030\005 \001(\0162\026.modlock.wasm.ui.Align\022&\n"
++    "\006margin\030\006 \001(\0132\026.modlock.wasm.ui.Edges\022\'\n"
++    "\007padding\030\007 \001(\0132\026.modlock.wasm.ui.Edges\022\022"
++    "\n\nbackground\030\010 \001(\007\022\r\n\005color\030\t \001(\007\022\021\n\tfon"
++    "t_size\030\n \001(\002\022\014\n\004bold\030\013 \001(\010\022*\n\ntext_align"
++    "\030\014 \001(\0162\026.modlock.wasm.ui.Align\022\025\n\rborder"
++    "_radius\030\r \001(\002\022\024\n\007opacity\030\016 \001(\002H\000\210\001\001\022#\n\004f"
++    "ace\030\017 \001(\0162\025.modlock.wasm.ui.Face\022\021\n\tuppe"
++    "rcase\030\020 \001(\010\022\026\n\016letter_spacing\030\021 \001(\002\022\016\n\006s"
++    "hadow\030\022 \001(\010\022\024\n\014border_width\030\023 \001(\002\022\024\n\014bor"
++    "der_color\030\024 \001(\007\022\"\n\001x\030\025 \001(\0132\027.modlock.was"
++    "m.ui.Length\022\"\n\001y\030\026 \001(\0132\027.modlock.wasm.ui"
++    ".Length\022*\n\tmin_width\030\027 \001(\0132\027.modlock.was"
++    "m.ui.Length\022*\n\tmax_width\030\030 \001(\0132\027.modlock"
++    ".wasm.ui.Length\022+\n\nmin_height\030\031 \001(\0132\027.mo"
++    "dlock.wasm.ui.Length\022+\n\nmax_height\030\032 \001(\013"
++    "2\027.modlock.wasm.ui.Length\022\017\n\007z_index\030\033 \001"
++    "(\005\022-\n\noverflow_x\030\034 \001(\0162\031.modlock.wasm.ui"
++    ".Overflow\022-\n\noverflow_y\030\035 \001(\0162\031.modlock."
++    "wasm.ui.Overflow\022+\n\010gradient\030\036 \001(\0132\031.mod"
++    "lock.wasm.ui.Gradient\022+\n\nbox_shadow\030\037 \001("
++    "\0132\027.modlock.wasm.ui.Shadow\022,\n\013text_shado"
++    "w\030  \001(\0132\027.modlock.wasm.ui.Shadow\022\014\n\004tint"
++    "\030! \001(\007\022\027\n\nsaturation\030\" \001(\002H\001\210\001\001\022\027\n\nbrigh"
++    "tness\030# \001(\002H\002\210\001\001\022\025\n\010contrast\030$ \001(\002H\003\210\001\001\022"
++    "\014\n\004blur\030% \001(\002\022\016\n\006italic\030& \001(\010\022\'\n\006weight\030"
++    "\' \001(\0162\027.modlock.wasm.ui.Weight\022\023\n\013line_h"
++    "eight\030( \001(\002\022\017\n\007no_wrap\030) \001(\010\0224\n\rtext_ove"
++    "rflow\030* \001(\0162\035.modlock.wasm.ui.TextOverfl"
++    "ow\022/\n\ndecoration\030+ \001(\0162\033.modlock.wasm.ui"
++    ".Decoration\022-\n\ttransform\030, \001(\0132\032.modlock"
++    ".wasm.ui.Transform\022/\n\ntransition\030- \001(\0132\033"
++    ".modlock.wasm.ui.Transition\022#\n\004clip\030. \001("
++    "\0132\025.modlock.wasm.ui.Clip\022\014\n\004turn\030/ \001(\002B\n"
++    "\n\010_opacityB\r\n\013_saturationB\r\n\013_brightness"
++    "B\013\n\t_contrast\"i\n\004Clip\022)\n\004rect\030\001 \001(\0132\031.mo"
++    "dlock.wasm.ui.ClipRectH\000\022-\n\006radial\030\002 \001(\013"
++    "2\033.modlock.wasm.ui.ClipRadialH\000B\007\n\005shape"
++    "\"D\n\010ClipRect\022\013\n\003top\030\001 \001(\002\022\r\n\005right\030\002 \001(\002"
++    "\022\016\n\006bottom\030\003 \001(\002\022\014\n\004left\030\004 \001(\002\"r\n\nClipRa"
++    "dial\022\025\n\010center_x\030\001 \001(\002H\000\210\001\001\022\025\n\010center_y\030"
++    "\002 \001(\002H\001\210\001\001\022\r\n\005start\030\003 \001(\002\022\r\n\005sweep\030\004 \001(\002"
++    "B\013\n\t_center_xB\013\n\t_center_y\"g\n\010Gradient\022-"
++    "\n\005shape\030\001 \001(\0162\036.modlock.wasm.ui.Gradient"
++    "Shape\022,\n\005stops\030\002 \003(\0132\035.modlock.wasm.ui.G"
++    "radientStop\")\n\014GradientStop\022\n\n\002at\030\001 \001(\002\022"
++    "\r\n\005color\030\002 \001(\007\"Z\n\006Shadow\022\t\n\001x\030\001 \001(\002\022\t\n\001y"
++    "\030\002 \001(\002\022\014\n\004blur\030\003 \001(\002\022\016\n\006spread\030\004 \001(\002\022\r\n\005"
++    "color\030\005 \001(\007\022\r\n\005inset\030\006 \001(\010\"\321\001\n\tTransform"
++    "\022\023\n\013translate_x\030\001 \001(\002\022\023\n\013translate_y\030\002 \001"
++    "(\002\022\024\n\007scale_x\030\003 \001(\002H\000\210\001\001\022\024\n\007scale_y\030\004 \001("
++    "\002H\001\210\001\001\022\016\n\006rotate\030\005 \001(\002\022\025\n\010origin_x\030\006 \001(\002"
++    "H\002\210\001\001\022\025\n\010origin_y\030\007 \001(\002H\003\210\001\001B\n\n\010_scale_x"
++    "B\n\n\010_scale_yB\013\n\t_origin_xB\013\n\t_origin_y\"|"
++    "\n\nTransition\022\017\n\007seconds\030\001 \001(\002\022\r\n\005delay\030\002"
++    " \001(\002\022\'\n\006easing\030\003 \001(\0162\027.modlock.wasm.ui.E"
++    "asing\022%\n\005curve\030\004 \001(\0132\026.modlock.wasm.ui.C"
++    "urve\"7\n\005Curve\022\n\n\002x1\030\001 \001(\002\022\n\n\002y1\030\002 \001(\002\022\n\n"
++    "\002x2\030\003 \001(\002\022\n\n\002y2\030\004 \001(\002\"^\n\006Length\022\020\n\006pixel"
++    "s\030\001 \001(\002H\000\022\021\n\007percent\030\002 \001(\002H\000\022\026\n\014fit_chil"
++    "dren\030\003 \001(\010H\000\022\016\n\004fill\030\004 \001(\002H\000B\007\n\005value\"A\n"
++    "\005Edges\022\013\n\003top\030\001 \001(\002\022\r\n\005right\030\002 \001(\002\022\016\n\006bo"
++    "ttom\030\003 \001(\002\022\014\n\004left\030\004 \001(\002\"`\n\006Change\022\r\n\005re"
++    "set\030\001 \001(\010\022\"\n\003set\030\002 \003(\0132\025.modlock.wasm.ui"
++    ".Node\022\017\n\007removed\030\003 \003(\t\022\022\n\ngeneration\030\004 \001"
++    "(\004\"\205\001\n\004Tree\022\013\n\003mod\030\001 \001(\t\022$\n\005nodes\030\002 \003(\0132"
++    "\025.modlock.wasm.ui.Node\022\'\n\006region\030\003 \001(\0132\027"
++    ".modlock.wasm.ui.Region\022\r\n\005addon\030\004 \001(\t\022\022"
++    "\n\ngeneration\030\005 \001(\004\"B\n\006Region\022\014\n\004left\030\001 \001"
++    "(\002\022\013\n\003top\030\002 \001(\002\022\r\n\005width\030\003 \001(\002\022\016\n\006height"
++    "\030\004 \001(\002\".\n\006Screen\022$\n\005trees\030\001 \003(\0132\025.modloc"
++    "k.wasm.ui.Tree\"M\n\014UiPressEvent\022\016\n\006player"
++    "\030\001 \001(\005\022\014\n\004node\030\002 \001(\t\022\016\n\006action\030\003 \001(\t\022\017\n\007"
++    "payload\030\004 \001(\t\"\240\001\n\014UiInputEvent\022\016\n\006player"
++    "\030\001 \001(\005\022\014\n\004node\030\002 \001(\t\022\016\n\004text\030\003 \001(\tH\000\022\020\n\006"
++    "number\030\004 \001(\002H\000\022\014\n\002on\030\005 \001(\010H\000\022\020\n\006choice\030\006"
++    " \001(\rH\000\022\'\n\005wheel\030\007 \001(\0132\026.modlock.wasm.ui."
++    "WheelH\000B\007\n\005value\"D\n\tUiRequest\022\016\n\006player\030"
++    "\001 \001(\005\022\'\n\006change\030\002 \001(\0132\027.modlock.wasm.ui."
++    "Change*Z\n\013ClockFormat\022\030\n\024CLOCK_FORMAT_MI"
++    "NUTES\020\000\022\030\n\024CLOCK_FORMAT_SECONDS\020\001\022\027\n\023CLO"
++    "CK_FORMAT_TENTHS\020\002*\230\001\n\007Scaling\022\023\n\017SCALIN"
++    "G_DEFAULT\020\000\022\017\n\013SCALING_FIT\020\001\022\021\n\rSCALING_"
++    "COVER\020\002\022\023\n\017SCALING_STRETCH\020\003\022\025\n\021SCALING_"
++    "FIT_WIDTH\020\004\022\026\n\022SCALING_FIT_HEIGHT\020\005\022\020\n\014S"
++    "CALING_NONE\020\006*\215\001\n\010HeroLook\022\023\n\017HERO_LOOK_"
++    "SMALL\020\000\022\022\n\016HERO_LOOK_CARD\020\001\022\022\n\016HERO_LOOK"
++    "_ICON\020\002\022\026\n\022HERO_LOOK_VERTICAL\020\003\022\025\n\021HERO_"
++    "LOOK_TOP_BAR\020\004\022\025\n\021HERO_LOOK_MINIMAP\020\005*\227\003"
++    "\n\007HudPart\022\024\n\020HUD_PART_UNKNOWN\020\000\022\025\n\021HUD_P"
++    "ART_LEVEL_UP\020\001\022\027\n\023HUD_PART_OWN_HEALTH\020\002\022"
++    "\024\n\020HUD_PART_TOP_BAR\020\003\022\021\n\rHUD_PART_AMMO\020\004"
++    "\022\022\n\016HUD_PART_SOULS\020\005\022\024\n\020HUD_PART_MINIMAP"
++    "\020\006\022\026\n\022HUD_PART_ABILITIES\020\007\022\023\n\017HUD_PART_S"
++    "TATUS\020\010\022\022\n\016HUD_PART_STATS\020\t\022\030\n\024HUD_PART_"
++    "HERO_PICKER\020\n\022\035\n\031HUD_PART_BROKER_COUNTDO"
++    "WN\020\013\022\020\n\014HUD_PART_ALL\020\014\022\034\n\030HUD_PART_MINIM"
++    "AP_PLAYERS\020\r\022\026\n\022HUD_PART_INVENTORY\020\016\022\026\n\022"
++    "HUD_PART_CROSSHAIR\020\017\022\031\n\025HUD_PART_STUN_NO"
++    "TICES\020\020*\365\001\n\004Kind\022\016\n\nKIND_PANEL\020\000\022\016\n\nKIND"
++    "_LABEL\020\001\022\016\n\nKIND_IMAGE\020\002\022\017\n\013KIND_BUTTON\020"
++    "\003\022\017\n\013KIND_LAYOUT\020\004\022\016\n\nKIND_ROUTE\020\005\022\023\n\017KI"
++    "ND_HERO_IMAGE\020\006\022\016\n\nKIND_INPUT\020\007\022\017\n\013KIND_"
++    "AVATAR\020\010\022\r\n\tKIND_MENU\020\t\022\023\n\017KIND_MENU_CLO"
++    "SE\020\n\022\027\n\023KIND_DOCUMENT_INPUT\020\013\022\030\n\024KIND_DO"
++    "CUMENT_OUTPUT\020\014*J\n\010MenuMode\022\024\n\020MENU_MODE"
++    "_MANUAL\020\000\022\024\n\020MENU_MODE_TOGGLE\020\001\022\022\n\016MENU_"
++    "MODE_HOLD\020\002*p\n\010Overflow\022\024\n\020OVERFLOW_DEFA"
++    "ULT\020\000\022\023\n\017OVERFLOW_SQUISH\020\001\022\021\n\rOVERFLOW_C"
++    "LIP\020\002\022\023\n\017OVERFLOW_SCROLL\020\003\022\021\n\rOVERFLOW_S"
++    "HOW\020\004*\215\001\n\rGradientShape\022\027\n\023GRADIENT_SHAP"
++    "E_DOWN\020\000\022\030\n\024GRADIENT_SHAPE_RIGHT\020\001\022\025\n\021GR"
++    "ADIENT_SHAPE_UP\020\002\022\027\n\023GRADIENT_SHAPE_LEFT"
++    "\020\003\022\031\n\025GRADIENT_SHAPE_RADIAL\020\004*\236\001\n\006Weight"
++    "\022\022\n\016WEIGHT_DEFAULT\020\000\022\017\n\013WEIGHT_THIN\020\001\022\020\n"
++    "\014WEIGHT_LIGHT\020\002\022\021\n\rWEIGHT_NORMAL\020\003\022\021\n\rWE"
++    "IGHT_MEDIUM\020\004\022\024\n\020WEIGHT_SEMI_BOLD\020\005\022\017\n\013W"
++    "EIGHT_BOLD\020\006\022\020\n\014WEIGHT_BLACK\020\007*w\n\014TextOv"
++    "erflow\022\031\n\025TEXT_OVERFLOW_DEFAULT\020\000\022\032\n\026TEX"
++    "T_OVERFLOW_ELLIPSIS\020\001\022\030\n\024TEXT_OVERFLOW_S"
++    "HRINK\020\002\022\026\n\022TEXT_OVERFLOW_CLIP\020\003*R\n\nDecor"
++    "ation\022\023\n\017DECORATION_NONE\020\000\022\030\n\024DECORATION"
++    "_UNDERLINE\020\001\022\025\n\021DECORATION_STRIKE\020\002*\\\n\006E"
++    "asing\022\023\n\017EASING_EASE_OUT\020\000\022\022\n\016EASING_EAS"
++    "E_IN\020\001\022\026\n\022EASING_EASE_IN_OUT\020\002\022\021\n\rEASING"
++    "_LINEAR\020\003*G\n\004Face\022\020\n\014FACE_DEFAULT\020\000\022\r\n\tF"
++    "ACE_BODY\020\001\022\016\n\nFACE_BLOCK\020\002\022\016\n\nFACE_SERIF"
++    "\020\003*]\n\004Flow\022\r\n\tFLOW_NONE\020\000\022\r\n\tFLOW_DOWN\020\001"
++    "\022\016\n\nFLOW_RIGHT\020\002\022\022\n\016FLOW_DOWN_WRAP\020\003\022\023\n\017"
++    "FLOW_RIGHT_WRAP\020\004*9\n\005Align\022\017\n\013ALIGN_STAR"
++    "T\020\000\022\020\n\014ALIGN_CENTER\020\001\022\r\n\tALIGN_END\020\002B+Z)"
++    "github.com/paralin/modlock/src/wasm/ui;u"
++    "ib\006proto3"
+ };
+ static ::absl::once_flag descriptor_table_github_2ecom_2fparalin_2fmodlock_2fsrc_2fwasm_2fui_2fui_2eproto_once;
+ PROTOBUF_CONSTINIT const ::_pbi::DescriptorTable descriptor_table_github_2ecom_2fparalin_2fmodlock_2fsrc_2fwasm_2fui_2fui_2eproto = {
+     false,
+     false,
+-    7719,
++    7769,
+     descriptor_table_protodef_github_2ecom_2fparalin_2fmodlock_2fsrc_2fwasm_2fui_2fui_2eproto,
+     "github.com/paralin/modlock/src/wasm/ui/ui.proto",
+     &descriptor_table_github_2ecom_2fparalin_2fmodlock_2fsrc_2fwasm_2fui_2fui_2eproto_once,
+@@ -1881,7 +1885,7 @@ const ::google::protobuf::EnumDescriptor* PROTOBUF_NONNULL HudPart_descriptor()
+   return file_level_enum_descriptors_github_2ecom_2fparalin_2fmodlock_2fsrc_2fwasm_2fui_2fui_2eproto[3];
+ }
+ PROTOBUF_CONSTINIT const uint32_t HudPart_internal_data_[] = {
+-    1048576u, 0u, };
++    1114112u, 0u, };
+ const ::google::protobuf::EnumDescriptor* PROTOBUF_NONNULL Kind_descriptor() {
+   ::google::protobuf::internal::AssignDescriptors(&descriptor_table_github_2ecom_2fparalin_2fmodlock_2fsrc_2fwasm_2fui_2fui_2eproto);
+   return file_level_enum_descriptors_github_2ecom_2fparalin_2fmodlock_2fsrc_2fwasm_2fui_2fui_2eproto[4];
+@@ -2215,6 +2219,9 @@ Node::Node(
+       case kDropdown:
+         _impl_.input_.dropdown_ = ::google::protobuf::Message::CopyConstruct(arena, *from._impl_.input_.dropdown_);
+         break;
++      case kDetailView:
++        _impl_.input_.detail_view_ = from._impl_.input_.detail_view_;
++        break;
+   }
+ 
+   // @@protoc_insertion_point(copy_constructor:modlock.wasm.ui.Node)
+@@ -2332,6 +2339,10 @@ void Node::clear_input() {
+       }
+       break;
+     }
++    case kDetailView: {
++      // No need to clear
++      break;
++    }
+     case INPUT_NOT_SET: {
+       break;
+     }
+@@ -2419,16 +2430,16 @@ Node::GetClassData() const {
+   return Node_class_data_.base();
+ }
+ PROTOBUF_CONSTINIT PROTOBUF_ATTRIBUTE_INIT_PRIORITY1
+-const ::_pbi::TcParseTable<5, 43, 15, 166, 7>
++const ::_pbi::TcParseTable<5, 44, 15, 166, 7>
+ Node::_table_ = {
+   {
+     PROTOBUF_FIELD_OFFSET(Node, _impl_._has_bits_),
+     0, // no _extensions_
+-    43, 248,  // max_field_number, fast_idx_mask
++    44, 248,  // max_field_number, fast_idx_mask
+     offsetof(decltype(_table_), field_lookup_table),
+     0,  // skipmap
+     offsetof(decltype(_table_), field_entries),
+-    43,  // num_field_entries
++    44,  // num_field_entries
+     15,  // num_aux_entries
+     offsetof(decltype(_table_), aux_entries),
+     Node_class_data_.base(),
+@@ -2565,7 +2576,7 @@ Node::_table_ = {
+       PROTOBUF_FIELD_OFFSET(Node, _impl_.free_cursor_)}},
+   }}, {{
+     33, 0, 1,
+-    63488, 32,
++    61440, 32,
+     65535, 65535
+   }}, {{
+     // string id = 1;
+@@ -2654,6 +2665,8 @@ Node::_table_ = {
+     {PROTOBUF_FIELD_OFFSET(Node, _impl_.document_input_), _Internal::kHasBitsOffset + 35, 13, (0 | ::_fl::kFcOptional | ::_fl::kMessage | ::_fl::kTvTable)},
+     // string document_text = 43;
+     {PROTOBUF_FIELD_OFFSET(Node, _impl_.document_text_), _Internal::kHasBitsOffset + 32, 0, (0 | ::_fl::kFcOptional | ::_fl::kUtf8String | ::_fl::kRepAString)},
++    // bool detail_view = 44;
++    {PROTOBUF_FIELD_OFFSET(Node, _impl_.input_.detail_view_), _Internal::kOneofCaseOffset + 0, 0, (0 | ::_fl::kFcOneof | ::_fl::kBool)},
+   }},
+   {{
+       {::_pbi::TcParser::GetTable<::modlock::wasm::ui::Style>()},
+@@ -3253,6 +3266,13 @@ PROTOBUF_NOINLINE void Node::Clear() {
+     }
+   }
+ 
++  // bool detail_view = 44;
++  if (this_.input_case() == kDetailView) {
++    target = stream->EnsureSpace(target);
++    target = ::_pbi::WireFormatLite::WriteBoolToArray(
++        44, this_._internal_detail_view(), target);
++  }
++
+   if (ABSL_PREDICT_FALSE(this_._internal_metadata_.have_unknown_fields())) {
+     target =
+         ::_pbi::WireFormat::InternalSerializeUnknownFieldsToArray(
+@@ -3573,6 +3593,11 @@ PROTOBUF_NOINLINE void Node::Clear() {
+                     ::google::protobuf::internal::WireFormatLite::MessageSize(*this_._impl_.input_.dropdown_);
+       break;
+     }
++    // bool detail_view = 44;
++    case kDetailView: {
++      total_size += 3;
++      break;
++    }
+     case INPUT_NOT_SET: {
+       break;
+     }
+@@ -3911,6 +3936,10 @@ void Node::MergeImpl(::google::protobuf::MessageLite& to_msg,
+         }
+         break;
+       }
++      case kDetailView: {
++        _this->_impl_.input_.detail_view_ = from._impl_.input_.detail_view_;
++        break;
++      }
+       case INPUT_NOT_SET:
+         break;
+     }
+diff --git a/src/wasm/ui/ui.pb.go b/src/wasm/ui/ui.pb.go
+index 40d7bc2..8dd7e44 100644
+--- a/src/wasm/ui/ui.pb.go
++++ b/src/wasm/ui/ui.pb.go
+@@ -223,6 +223,9 @@ const (
+ 	// reticle, the clip ring and ammo count, and the stamina pips. The ammo
+ 	// warnings stay.
+ 	HudPart_HUD_PART_CROSSHAIR HudPart = 15
++	// HUD_PART_STUN_NOTICES is the "Stunned!" status-impact card a player sees
++	// when stunning a target. The player's own status and other impacts stay.
++	HudPart_HUD_PART_STUN_NOTICES HudPart = 16
+ )
+ 
+ // Enum value maps for HudPart.
+@@ -244,6 +247,7 @@ var (
+ 		13: "HUD_PART_MINIMAP_PLAYERS",
+ 		14: "HUD_PART_INVENTORY",
+ 		15: "HUD_PART_CROSSHAIR",
++		16: "HUD_PART_STUN_NOTICES",
+ 	}
+ 	HudPart_value = map[string]int32{
+ 		"HUD_PART_UNKNOWN":          0,
+@@ -262,6 +266,7 @@ var (
+ 		"HUD_PART_MINIMAP_PLAYERS":  13,
+ 		"HUD_PART_INVENTORY":        14,
+ 		"HUD_PART_CROSSHAIR":        15,
++		"HUD_PART_STUN_NOTICES":     16,
+ 	}
+ )
+ 
+@@ -907,6 +912,7 @@ type Node struct {
+ 	//	*Node_Slider
+ 	//	*Node_Toggle
+ 	//	*Node_Dropdown
++	//	*Node_DetailView
+ 	Input isNode_Input `protobuf_oneof:"input"`
+ 	// Token draws a label in the player's language: a token of the game's
+ 	// localization, such as "#Citadel_HeroName_Haze", shown in place of text.
+@@ -1177,6 +1183,13 @@ func (x *Node) GetDropdown() *Dropdown {
+ 	return nil
+ }
+ 
++func (x *Node) GetDetailView() bool {
++	if x, ok := x.GetInput().(*Node_DetailView); ok {
++		return x.DetailView
++	}
++	return false
++}
++
+ func (x *Node) GetToken() string {
+ 	if x != nil {
+ 		return x.Token
+@@ -1323,6 +1336,12 @@ type Node_Dropdown struct {
+ 	Dropdown *Dropdown `protobuf:"bytes,22,opt,name=dropdown,proto3,oneof"`
+ }
+ 
++type Node_DetailView struct {
++	// Observes Deadlock's own Detail View as a boolean input. It takes no
++	// keyboard or pointer focus and exposes no physical key or binding.
++	DetailView bool `protobuf:"varint,44,opt,name=detail_view,json=detailView,proto3,oneof"`
++}
++
+ func (*Node_TextEntry) isNode_Input() {}
+ 
+ func (*Node_Slider) isNode_Input() {}
+@@ -1331,6 +1350,8 @@ func (*Node_Toggle) isNode_Input() {}
+ 
+ func (*Node_Dropdown) isNode_Input() {}
+ 
++func (*Node_DetailView) isNode_Input() {}
++
+ // Clock is a time a label counts in the player's game.
+ type Clock struct {
+ 	unknownFields []byte
+@@ -3363,6 +3384,19 @@ func (m *Node_Dropdown) CloneOneofVT() isNode_Input {
+ 	return m.CloneVT()
+ }
+ 
++func (m *Node_DetailView) CloneVT() *Node_DetailView {
++	if m == nil {
++		return (*Node_DetailView)(nil)
++	}
++	r := new(Node_DetailView)
++	r.DetailView = m.DetailView
++	return r
++}
++
++func (m *Node_DetailView) CloneOneofVT() isNode_Input {
++	return m.CloneVT()
++}
++
+ func (m *Clock) CloneVT() *Clock {
+ 	if m == nil {
+ 		return (*Clock)(nil)
+@@ -4337,6 +4371,23 @@ func (this *Node_Dropdown) EqualVT(thatIface isNode_Input) bool {
+ 	return true
+ }
+ 
++func (this *Node_DetailView) EqualVT(thatIface isNode_Input) bool {
++	that, ok := thatIface.(*Node_DetailView)
++	if !ok {
++		return false
++	}
++	if this == that {
++		return true
++	}
++	if this == nil && that != nil || this != nil && that == nil {
++		return false
++	}
++	if this.DetailView != that.DetailView {
++		return false
++	}
++	return true
++}
++
+ func (this *Clock) EqualVT(that *Clock) bool {
+ 	if this == that {
+ 		return true
+@@ -6272,25 +6323,25 @@ func (x *Node) MarshalProtoJSON(s *json.MarshalState) {
+ 		s.WriteObjectField("heroLook")
+ 		x.HeroLook.MarshalProtoJSON(s)
+ 	}
+-	if x.Input != nil {
+-		switch ov := x.Input.(type) {
+-		case *Node_TextEntry:
+-			s.WriteMoreIf(&wroteField)
+-			s.WriteObjectField("textEntry")
+-			ov.TextEntry.MarshalProtoJSON(s.WithField("textEntry"))
+-		case *Node_Slider:
+-			s.WriteMoreIf(&wroteField)
+-			s.WriteObjectField("slider")
+-			ov.Slider.MarshalProtoJSON(s.WithField("slider"))
+-		case *Node_Toggle:
+-			s.WriteMoreIf(&wroteField)
+-			s.WriteObjectField("toggle")
+-			ov.Toggle.MarshalProtoJSON(s.WithField("toggle"))
+-		case *Node_Dropdown:
+-			s.WriteMoreIf(&wroteField)
+-			s.WriteObjectField("dropdown")
+-			ov.Dropdown.MarshalProtoJSON(s.WithField("dropdown"))
+-		}
++	if ov, ok := x.Input.(*Node_TextEntry); ok {
++		s.WriteMoreIf(&wroteField)
++		s.WriteObjectField("textEntry")
++		ov.TextEntry.MarshalProtoJSON(s.WithField("textEntry"))
++	}
++	if ov, ok := x.Input.(*Node_Slider); ok {
++		s.WriteMoreIf(&wroteField)
++		s.WriteObjectField("slider")
++		ov.Slider.MarshalProtoJSON(s.WithField("slider"))
++	}
++	if ov, ok := x.Input.(*Node_Toggle); ok {
++		s.WriteMoreIf(&wroteField)
++		s.WriteObjectField("toggle")
++		ov.Toggle.MarshalProtoJSON(s.WithField("toggle"))
++	}
++	if ov, ok := x.Input.(*Node_Dropdown); ok {
++		s.WriteMoreIf(&wroteField)
++		s.WriteObjectField("dropdown")
++		ov.Dropdown.MarshalProtoJSON(s.WithField("dropdown"))
+ 	}
+ 	if x.Token != "" || s.HasField("token") {
+ 		s.WriteMoreIf(&wroteField)
+@@ -6417,6 +6468,11 @@ func (x *Node) MarshalProtoJSON(s *json.MarshalState) {
+ 		s.WriteObjectField("documentText")
+ 		s.WriteString(x.DocumentText)
+ 	}
++	if ov, ok := x.Input.(*Node_DetailView); ok {
++		s.WriteMoreIf(&wroteField)
++		s.WriteObjectField("detailView")
++		s.WriteBool(ov.DetailView)
++	}
+ 	s.WriteObjectEnd()
+ }
+ 
+@@ -6676,6 +6732,11 @@ func (x *Node) UnmarshalProtoJSON(s *json.UnmarshalState) {
+ 		case "document_text", "documentText":
+ 			s.AddField("document_text")
+ 			x.DocumentText = s.ReadString()
++		case "detail_view", "detailView":
++			s.AddField("detail_view")
++			ov := &Node_DetailView{}
++			x.Input = ov
++			ov.DetailView = s.ReadBool()
+ 		}
+ 	})
+ }
+@@ -9731,6 +9792,21 @@ func (m *Node_Dropdown) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
+ 	return len(dAtA) - i, nil
+ }
+ 
++func (m *Node_DetailView) MarshalToVT(dAtA []byte) (int, error) {
++	size := m.SizeVT()
++	return m.MarshalToSizedBufferVT(dAtA[:size])
++}
++
++func (m *Node_DetailView) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
++	i := len(dAtA)
++	i = protobuf_go_lite.EncodeBool(dAtA, i, m.DetailView)
++	i--
++	dAtA[i] = 0x2
++	i--
++	dAtA[i] = 0xe0
++	return len(dAtA) - i, nil
++}
++
+ func (m *Clock) MarshalVT() (dAtA []byte, err error) {
+ 	if m == nil {
+ 		return nil, nil
+@@ -12001,6 +12077,16 @@ func (m *Node_Dropdown) SizeVT() (n int) {
+ 	return n
+ }
+ 
++func (m *Node_DetailView) SizeVT() (n int) {
++	if m == nil {
++		return 0
++	}
++	var l int
++	_ = l
++	n += protobuf_go_lite.SizeBoolValue(2)
++	return n
++}
++
+ func (m *Clock) SizeVT() (n int) {
+ 	if m == nil {
+ 		return 0
+@@ -12855,6 +12941,9 @@ func (x *Node) MarshalProtoText() string {
+ 		} else {
+ 			protobuf_go_lite.TextWriteTextMarshaler(&sb, body.Dropdown)
+ 		}
++	case *Node_DetailView:
++		protobuf_go_lite.TextWriteFieldPrefix(&sb, initialLen, "detail_view")
++		protobuf_go_lite.TextWriteBool(&sb, body.DetailView)
+ 	}
+ 	if x.Token != "" {
+ 		protobuf_go_lite.TextWriteFieldPrefix(&sb, initialLen, "token")
+@@ -14558,6 +14647,17 @@ func (m *Node) UnmarshalVT(dAtA []byte) error {
+ 				return err
+ 			}
+ 			m.DocumentText = v
++		case 44:
++			if wireType != 0 {
++				return fmt.Errorf("proto: wrong wireType = %d for field DetailView", wireType)
++			}
++			var v bool
++			v, iNdEx, err = protobuf_go_lite.DecodeVarintBool(dAtA, iNdEx)
++			if err != nil {
++				return err
++			}
++			b := bool(v)
++			m.Input = &Node_DetailView{DetailView: b}
+ 		default:
+ 			iNdEx = preIndex
+ 			skippy, err := protobuf_go_lite.Skip(dAtA[iNdEx:])
+diff --git a/src/wasm/ui/ui.pb.h b/src/wasm/ui/ui.pb.h
+index ca3b153..716097a 100644
+--- a/src/wasm/ui/ui.pb.h
++++ b/src/wasm/ui/ui.pb.h
+@@ -415,6 +415,7 @@ enum HudPart : int {
+   HUD_PART_MINIMAP_PLAYERS = 13,
+   HUD_PART_INVENTORY = 14,
+   HUD_PART_CROSSHAIR = 15,
++  HUD_PART_STUN_NOTICES = 16,
+   HudPart_INT_MIN_SENTINEL_DO_NOT_USE_ =
+       ::std::numeric_limits<::int32_t>::min(),
+   HudPart_INT_MAX_SENTINEL_DO_NOT_USE_ =
+@@ -425,11 +426,11 @@ extern const uint32_t HudPart_internal_data_[];
+ inline constexpr HudPart HudPart_MIN =
+     static_cast<HudPart>(0);
+ inline constexpr HudPart HudPart_MAX =
+-    static_cast<HudPart>(15);
++    static_cast<HudPart>(16);
+ inline bool HudPart_IsValid(int value) {
+-  return 0 <= value && value <= 15;
++  return 0 <= value && value <= 16;
+ }
+-inline constexpr int HudPart_ARRAYSIZE = 15 + 1;
++inline constexpr int HudPart_ARRAYSIZE = 16 + 1;
+ const ::google::protobuf::EnumDescriptor* PROTOBUF_NONNULL HudPart_descriptor();
+ template <typename T>
+ const ::std::string& HudPart_Name(T value) {
+@@ -440,7 +441,7 @@ const ::std::string& HudPart_Name(T value) {
+ }
+ template <>
+ inline const ::std::string& HudPart_Name(HudPart value) {
+-  return ::google::protobuf::internal::NameOfDenseEnum<HudPart_descriptor, 0, 15>(
++  return ::google::protobuf::internal::NameOfDenseEnum<HudPart_descriptor, 0, 16>(
+       static_cast<int>(value));
+ }
+ inline bool HudPart_Parse(
+@@ -7805,6 +7806,7 @@ class MODLOCK_API Node final : public ::google::protobuf::Message
+     kSlider = 20,
+     kToggle = 21,
+     kDropdown = 22,
++    kDetailView = 44,
+     INPUT_NOT_SET = 0,
+   };
+   static constexpr int kIndexInFileMessages = 1;
+@@ -7937,6 +7939,7 @@ class MODLOCK_API Node final : public ::google::protobuf::Message
+     kSliderFieldNumber = 20,
+     kToggleFieldNumber = 21,
+     kDropdownFieldNumber = 22,
++    kDetailViewFieldNumber = 44,
+   };
+   // repeated string children = 3;
+   int children_size() const;
+@@ -8562,6 +8565,17 @@ class MODLOCK_API Node final : public ::google::protobuf::Message
+   const ::modlock::wasm::ui::Dropdown& _internal_dropdown() const;
+   ::modlock::wasm::ui::Dropdown* PROTOBUF_NONNULL _internal_mutable_dropdown();
+ 
++  public:
++  // bool detail_view = 44;
++  bool has_detail_view() const;
++  void clear_detail_view() ;
++  bool detail_view() const;
++  void set_detail_view(bool value);
++
++  private:
++  bool _internal_detail_view() const;
++  void _internal_set_detail_view(bool value);
++
+   public:
+   void clear_input();
+   InputCase input_case() const;
+@@ -8572,10 +8586,11 @@ class MODLOCK_API Node final : public ::google::protobuf::Message
+   void set_has_slider();
+   void set_has_toggle();
+   void set_has_dropdown();
++  void set_has_detail_view();
+   inline bool has_input() const;
+   inline void clear_has_input();
+   friend class ::google::protobuf::internal::TcParser;
+-  static const ::google::protobuf::internal::TcParseTable<5, 43,
++  static const ::google::protobuf::internal::TcParseTable<5, 44,
+                                    15, 166,
+                                    7>
+       _table_;
+@@ -8647,6 +8662,7 @@ class MODLOCK_API Node final : public ::google::protobuf::Message
+       ::google::protobuf::Message* PROTOBUF_NULLABLE slider_;
+       ::google::protobuf::Message* PROTOBUF_NULLABLE toggle_;
+       ::google::protobuf::Message* PROTOBUF_NULLABLE dropdown_;
++      bool detail_view_;
+     } input_;
+     ::uint32_t _oneof_case_[1];
+     PROTOBUF_TSAN_DECLARE_MEMBER
+@@ -11017,6 +11033,39 @@ inline ::modlock::wasm::ui::Dropdown* PROTOBUF_NONNULL Node::mutable_dropdown()
+   return _msg;
+ }
+ 
++// bool detail_view = 44;
++inline bool Node::has_detail_view() const {
++  return input_case() == kDetailView;
++}
++inline void Node::set_has_detail_view() {
++  _impl_._oneof_case_[0] = kDetailView;
++}
++inline void Node::clear_detail_view() {
++  ::google::protobuf::internal::TSanWrite(&_impl_);
++  if (input_case() == kDetailView) {
++    _impl_.input_.detail_view_ = false;
++    clear_has_input();
++  }
++}
++inline bool Node::detail_view() const {
++  // @@protoc_insertion_point(field_get:modlock.wasm.ui.Node.detail_view)
++  return _internal_detail_view();
++}
++inline void Node::set_detail_view(bool value) {
++  if (input_case() != kDetailView) {
++    clear_input();
++    set_has_detail_view();
++  }
++  _impl_.input_.detail_view_ = value;
++  // @@protoc_insertion_point(field_set:modlock.wasm.ui.Node.detail_view)
++}
++inline bool Node::_internal_detail_view() const {
++  if (input_case() == kDetailView) {
++    return _impl_.input_.detail_view_;
++  }
++  return false;
++}
++
+ // string token = 23;
+ inline void Node::clear_token() {
+   ::google::protobuf::internal::TSanWrite(&_impl_);
+diff --git a/src/wasm/ui/ui.pb.ts b/src/wasm/ui/ui.pb.ts
+index a6ba9d6..83d4816 100644
+--- a/src/wasm/ui/ui.pb.ts
++++ b/src/wasm/ui/ui.pb.ts
+@@ -253,6 +253,12 @@ export enum HudPart {
+    * warnings stay.
+    */
+   CROSSHAIR = 15,
++
++  /**
++   * HUD_PART_STUN_NOTICES is the "Stunned!" status-impact card a player sees
++   * when stunning a target. The player's own status and other impacts stay.
++   */
++  STUN_NOTICES = 16,
+ }
+ 
+ export const HudPart_Enum = /* @__PURE__ */ createEnumType(
+@@ -274,6 +280,7 @@ export const HudPart_Enum = /* @__PURE__ */ createEnumType(
+     [13, 'HUD_PART_MINIMAP_PLAYERS'],
+     [14, 'HUD_PART_INVENTORY'],
+     [15, 'HUD_PART_CROSSHAIR'],
++    [16, 'HUD_PART_STUN_NOTICES'],
+   ],
+ )
+ 
+@@ -997,6 +1004,7 @@ export interface Node {
+     | { value: Slider; case: 'slider' }
+     | { value: Toggle; case: 'toggle' }
+     | { value: Dropdown; case: 'dropdown' }
++    | { value: boolean; case: 'detailView' }
+ }
+ 
+ export const Node: MessageType<Node> = /* @__PURE__ */ createMessageType<Node>(
+@@ -1045,6 +1053,7 @@ export const Node: MessageType<Node> = /* @__PURE__ */ createMessageType<Node>(
+     [41, 'menu', 11, 0, Menu.codec],
+     [42, 'document_input', 11, 0, DocumentInput.codec],
+     [43, 'document_text', 9],
++    [44, 'detail_view', 8, 0, 0, 'input'],
+   ],
+   {
+     decode: (r: BinaryReader, end: number, m: Node): Node => {
+@@ -1224,6 +1233,9 @@ export const Node: MessageType<Node> = /* @__PURE__ */ createMessageType<Node>(
+           case 43:
+             m.documentText = r.string()
+             break
++          case 44:
++            m.input = { case: 'detailView', value: r.bool() }
++            break
+           default:
+             r.skip(t)
+         }
+@@ -1417,6 +1429,11 @@ export const Node: MessageType<Node> = /* @__PURE__ */ createMessageType<Node>(
+         const v = m.documentText
+         if (v) w.uint32(346).string(v)
+       }
++      {
++        const o = m.input
++        if (o?.case === 'detailView' && o.value != null)
++          w.uint32(352).bool(o.value)
++      }
+     },
+   },
+ )
+diff --git a/src/wasm/ui/ui.proto b/src/wasm/ui/ui.proto
+index 24ab53c..a1e28cd 100644
+--- a/src/wasm/ui/ui.proto
++++ b/src/wasm/ui/ui.proto
+@@ -121,6 +121,9 @@ message Node {
+     Slider slider = 20;
+     Toggle toggle = 21;
+     Dropdown dropdown = 22;
++    // Observes Deadlock's own Detail View as a boolean input. It takes no
++    // keyboard or pointer focus and exposes no physical key or binding.
++    bool detail_view = 44;
+   }
+ 
+   // Token draws a label in the player's language: a token of the game's
+@@ -429,6 +432,10 @@ enum HudPart {
+   // reticle, the clip ring and ammo count, and the stamina pips. The ammo
+   // warnings stay.
+   HUD_PART_CROSSHAIR = 15;
++
++  // HUD_PART_STUN_NOTICES is the "Stunned!" status-impact card a player sees
++  // when stunning a target. The player's own status and other impacts stay.
++  HUD_PART_STUN_NOTICES = 16;
+ }
+ 
+ // Kind selects the panel a node draws.

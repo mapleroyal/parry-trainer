@@ -123,6 +123,27 @@ test('adjusting each distance highlights that ring, then resumes an enabled prev
   assert.ok(find('button', 'Show range rings'))
 })
 
+test('native Detail View shows and releases the range guides outside a session', () => {
+  const { find, player, ringEvents, session, tick } = trainerView('Opponents')
+  const observer = find('detailView')
+  observer.onChange(player, true)
+  tick(2)
+  assert.equal(ringEvents.at(-1), 'inspect 50 100 50')
+  observer.onChange(player, false)
+  assert.equal(ringEvents.at(-1), 'off')
+  find('button', 'Show range rings').onPress()
+  observer.onChange(player, true)
+  observer.onChange(player, false)
+  assert.equal(ringEvents.at(-1), 'inspect 50 100 50')
+  session.phase = 'countdown'
+  tick(3)
+  assert.equal(find('detailView'), undefined)
+  const count = ringEvents.length
+  observer.onChange(player, true)
+  tick(4)
+  assert.equal(ringEvents.length, count)
+})
+
 test('typed backups export plain text and replace data only after current-player confirmation', () => {
   const { committed, find, player } = trainerView()
   find('button', 'Export backup').onPress()

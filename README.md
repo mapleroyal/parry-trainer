@@ -12,6 +12,12 @@ Parry Trainer 0.4.4 is available for local play while Hyperline publication is p
 
 The ZIP above is the last packaged build. To try the script-free source version, set `MODLOCK_CLI` and `MODLOCK_HOST` to matching builds with the [typed menu and document controls](https://github.com/paralin/modlock/pull/184). This local experiment uses the SDK from PR #184 at `665266c`, with game-compatibility updates `aeae1b49` and `53acded0` for Deadlock build 6868. Then run `bin/hyperline play` on Linux or `py -3 bin/hyperline play` on Windows. Quit Deadlock when finished, then press Ctrl+C in the terminal if the host is still running. Audio uses your game volume.
 
+### Extra Info and stun feedback in this experiment
+
+This branch adds two optional Modlock controls to the script-free build. The **Extra Info** action displays the trainer's distance rings between sessions using the player's current Deadlock binding. **Show opponent stun effects** also controls the stock outgoing *Stunned!* notice. This setting applies to outgoing stun notices for every target, including creeps.
+
+Build the matching Modlock SDK from [the menu and document PR](https://github.com/paralin/modlock/pull/184) at `665266c`. For game build 6868, bring in Modlock's `aeae1b49` and `53acded0` game updates. Apply [the two UI additions](experiments/modlock/scriptless-controls.patch), rebuild Modlock's embedded library, CLI and Windows host, and point `MODLOCK_CLI` and `MODLOCK_HOST` at those builds. The trainer package contains the server-side settings and arena assets. The matching runtime supplies the controls.
+
 ## Release screenshots
 
 These show the packaged release above.

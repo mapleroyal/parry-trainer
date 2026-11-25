@@ -44,6 +44,7 @@ export class TrainerInterface {
   private drawn = ''
   private redraw = 0
   private previewRequest = 0
+  private detailHeld = false
   private keepRings = false
   private highlightUntil = 0
 
@@ -56,8 +57,8 @@ export class TrainerInterface {
     const now = simulationTime()
     if (!force && now < this.next) return
     this.next = now + 0.1
-    if (this.active) this.keepRings = false
-    if (this.keepRings && now >= this.highlightUntil) this.previewDistance('inspect')
+    if (this.active) this.detailHeld = this.keepRings = false
+    if ((this.detailHeld || this.keepRings) && now >= this.highlightUntil) this.previewDistance('inspect')
     const score = scoreFields(session, soulStats(), now, '')
     const storage = nativeLibraryStatus()
     const hero = this.player.pawn()
@@ -76,7 +77,14 @@ export class TrainerInterface {
       this.draining, this.redraw, banner, this.recap, rangePreviewVisible()])
     if (!force && key === this.drawn) return
     this.drawn = key
-    show(this.player, [arenaHud(score, this.draining, banner), this.settingsMenu(storage), this.recapMenu(score)])
+    show(this.player, [!this.active && jsx('detailView', {
+      onChange: (_: Player, held: boolean) => {
+        if (this.active || held === this.detailHeld) return
+        this.detailHeld = held
+        if (!held && !this.keepRings && simulationTime() >= this.highlightUntil) clearRangePreview()
+        this.refresh()
+      },
+    }, 'range-inspect'), arenaHud(score, this.draining, banner), this.settingsMenu(storage), this.recapMenu(score)])
   }
 
   private refresh(): void {
@@ -275,7 +283,7 @@ export class TrainerInterface {
         if (this.active) return
         this.keepRings = !this.keepRings
         this.highlightUntil = 0
-        if (!this.keepRings) clearRangePreview()
+        if (!this.keepRings && !this.detailHeld) clearRangePreview()
         this.refresh()
       }, { disabled: this.active, selected: this.keepRings }),
       heading('Time between attacks'), ...this.range('interval', meleeRange.formatSeconds)], half),
