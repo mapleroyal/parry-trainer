@@ -1,4 +1,4 @@
-import { followAction, heroes, hideHud, jsx, show, type ActionPhase, type Child, type DocumentFailure, type HudPart, type Player } from 'modlock'
+import { followAction, followOverlay, heroes, hideHud, jsx, show, type ActionPhase, type Child, type DocumentFailure, type HudPart, type Overlay, type Player } from 'modlock'
 import { characterAction, characterChanging, characterFields } from '../character'
 import { beginTraining, simulationTime, stopTraining, waveSettings } from '../gameplay'
 import { presetValues } from '../difficulty-settings.js'
@@ -23,8 +23,12 @@ const menuStyle = { width: 850, horizontalAlign: 'center', verticalAlign: 'cente
 const plate = { width: '100%', background: palette.plate, borderColor: palette.border,
   borderWidth: 1, borderRadius: 6, padding: 20 } as const
 const half = { width: 392, margin: [0, 12, 0, 0] } as const
-// The trainer's arena has no top bar, minimap or Broker, and plays its own level.
-const hiddenHud: HudPart[] = ['topBar', 'minimap', 'brokerCountdown', 'levelUp']
+// The trainer's arena has no top bar, minimap, Broker, objectives or kill feed,
+// plays its own level, and keeps the Sandbox's tools, notices and hints out of view.
+const hiddenHud: HudPart[] = ['topBar', 'minimap', 'brokerCountdown', 'levelUp', 'killFeed', 'objectives', 'hints',
+  'offscreenAttackers', 'damagedTarget', 'damageReport', 'testingTools', 'playtestNotice', 'shopPrompt', 'flexSlotNotice']
+// These stock overlays cover the arena HUD; the shop covers the settings menu too.
+const coveringOverlays: Overlay[] = ['shop', 'builds', 'itemDraft']
 // A range's handles are the min, favored and max settings, in that order.
 const rangeHandles = ['min', 'favored', 'max'] as const
 
@@ -60,6 +64,10 @@ export class TrainerInterface {
   private hud = ''
   /** rings is the melee ring the player is looking at: one held handle, every ring, or none. */
   private rings?: typeof rangeHandles[number] | 'inspect'
+  /** dragged is the melee range's min, favored and max while a handle is dragged, before it is stored. */
+  private dragged?: number[]
+  /** overlay is the stock overlay that holds the player's input, or 'none'. */
+  private overlay: Overlay = 'none'
 
   readonly player: Player
 
@@ -67,6 +75,10 @@ export class TrainerInterface {
     this.player = player
     // Holding Extra Info between sessions shows the melee distance rings.
     followAction(player, 'extraInfo', (_, phase) => this.showRings('inspect', phase))
+    followOverlay(player, (_, overlay) => {
+      this.overlay = overlay
+      this.refresh()
+    })
   }
 
   /** showRings follows one hold that shows the melee rings, until it ends. */
@@ -74,8 +86,18 @@ export class TrainerInterface {
     if (phase === 'pressed') this.rings = rings
     else if (this.rings === rings) {
       this.rings = undefined
+      this.dragged = undefined
       clearRangePreview()
     }
+  }
+
+  /** previewRings draws the held rings at the dragged values, or at the stored settings. */
+  private previewRings(now: number): void {
+    if (!this.rings) return
+    const [min, favored, max] = this.dragged ?? []
+    const bounds = this.dragged ? [min, max, max > min ? Math.round((favored - min) * 100 / (max - min)) : 0]
+      : [trainerSetting('melee_min'), trainerSetting('melee_max'), trainerSetting('melee_bias')]
+    setRangePreview(`${this.rings} ${bounds.map(value => Math.round(Number(value))).join(' ')}`, now)
   }
 
   /** update reads the clock and scores after gameplay and redraws only on a visible change. */
@@ -84,7 +106,7 @@ export class TrainerInterface {
     if (!force && now < this.next) return
     this.next = now + 0.1
     // A held preview refreshes its rings, which clear themselves if the holds end unseen.
-    if (this.rings) setRangePreview(`${this.rings} ${trainerSetting('melee_min')} ${trainerSetting('melee_max')} ${trainerSetting('melee_bias')}`, now)
+    this.previewRings(now)
     this.hideHud()
     const score = scoreFields(session, soulStats(), now, '')
     const storage = nativeLibraryStatus()
@@ -101,24 +123,30 @@ export class TrainerInterface {
     const banner = now < this.resultAt + 1.9
     if (!banner && this.resultAt > -Infinity && this.recap !== this.lastResult) this.recap = this.lastResult
     const key = JSON.stringify([score, storage, profile, settingsSnapshot(), hero?.hero, !!hero?.health,
-      this.draining, this.redraw, banner, this.recap])
+      this.draining, this.redraw, banner, this.recap, this.overlay])
     if (!force && key === this.drawn) return
     this.drawn = key
-    show(this.player, [arenaHud(score, {
+    const views: Child[] = []
+    if (!coveringOverlays.includes(this.overlay)) views.push(arenaHud(score, {
       draining: this.draining, banner, dead: !hero?.health,
       timer: trainerSetting('limit_mode') === 'timer' ? Number(trainerSetting('timer')) : 0,
       penalties: ['penalty_hit', 'penalty_unparried', 'penalty_whiff'].some(key => Boolean(trainerSetting(key))),
-    }), this.settingsMenu(storage), this.recapMenu(score)])
+    }))
+    if (this.overlay !== 'shop') views.push(this.settingsMenu(storage))
+    views.push(this.recapMenu(score))
+    show(this.player, views)
   }
 
   /**
    * hideHud hides the stock HUD the arena replaces: the stun labels over
-   * opponents unless their stun effects are on, and the game's own cast-failed
-   * notice while the drain warning takes its place.
+   * opponents unless their stun effects are on, the unit markers while no
+   * troopers or camps spawn, and the game's own cast-failed notice while the
+   * drain warning takes its place.
    */
   private hideHud(): void {
     const parts = [...hiddenHud]
     if (!trainerSetting('parried')) parts.push('statusIndicators')
+    if (!waveSettings.troopers && !waveSettings.camps) parts.push('unitMarkers')
     if (this.draining) parts.push('castFailed')
     const key = parts.join()
     if (key === this.hud) return
@@ -284,6 +312,11 @@ export class TrainerInterface {
       onHold: prefix === 'melee' ? (_: Player, handle: string, phase: ActionPhase) => {
         const ring = rangeHandles.find(name => name === handle)
         if (ring) this.showRings(ring, phase)
+      } : undefined,
+      // The rings follow a dragged melee handle before the release stores it.
+      onMove: prefix === 'melee' ? (_: Player, values: number[]) => {
+        this.dragged = values
+        this.previewRings(simulationTime())
       } : undefined,
     }, `${prefix}-range`), row(rangeHandles.map((name, index) => column([note(['Minimum', 'Favored', 'Maximum'][index]),
       text(format(values[index]), { color: palette.green, fontSize: 17 })], { width: '33%' }, name)), {}, `${prefix}-values`)]
