@@ -15,6 +15,7 @@ function ParryTrainerApplyScoreFields(controls, sequence, stamp, field) {
         ParryTrainerApplySession(phase, field('SessionMode'), count('SessionRemaining'), count('SessionGoal'),
             count('SessionParries'), count('SessionSoulGoal'), count('SessionSouls'), field('SessionEndReason'),
             stamp, count('SessionElapsed'), runId, { hitLimit: count('SessionHitLimit'), timerTarget: count('SessionTimerTarget'),
+                paused: !!count('SessionPaused'), canResume: !!count('SessionCanResume'),
                 respawnMs: count('SessionRespawnMs'), rulesChanged: Boolean(count('SessionRulesChanged')),
                 failOnDeath: Boolean(count('SessionFailOnDeath')), deathCause: field('SessionDeathCause') });
     }

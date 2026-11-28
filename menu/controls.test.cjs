@@ -879,15 +879,36 @@ test('the top clock counts only active training and freezes the host duration or
     }
     assert.deepEqual(frame('ready','none',0,0,1000,45000), ['Time elapsed','0:00']);
     assert.deepEqual(frame('countdown','none',0,3,1000,2500), ['Time elapsed','0:00']);
-    assert.deepEqual(frame('running','none',0,0,4000,5500), ['Time elapsed','0:01']);
-    assert.deepEqual(frame('running','goal',37,0,41000,43500), ['Time elapsed','0:39']);
+    assert.deepEqual(frame('running','none',0,0,4000,5500), ['Time elapsed','0:00']);
+    assert.deepEqual(frame('running','goal',37,0,41000,43500), ['Time elapsed','0:37']);
     assert.deepEqual(frame('finished','goal',42,0,46000,101000), ['Time elapsed','0:42']);
     assert.deepEqual(frame('ready','none',0,0,102000,108000), ['Time elapsed','0:00']);
     hud.ParryTrainerSetLimit('timer');
     assert.deepEqual(frame('countdown','timer',0,2,1000,1200), ['Time left','5:00']);
-    assert.deepEqual(frame('running','timer',13,287,14000,15000), ['Time left','4:46']);
+    assert.deepEqual(frame('running','timer',13,287,14000,15000), ['Time left','4:47']);
     assert.equal(label('HudText'), '');
     assert.deepEqual(frame('finished','timer',23,277,24000,90000), ['Time left','4:37']);
+});
+
+test('pause uses the host clock through a long HUD stall, including during countdown', () => {
+    const { root, hud, label, commands, snapshot } = trainerMenu();
+    snapshot({ SessionRun: 1, SessionPhase: 'countdown', SessionRemaining: 2, SessionPaused: 1 });
+    hud.ParryTrainerDrawSession(root, Date.now() + 50000);
+    assert.equal(hud.ParryTrainerDigit, 2);
+    assert.equal(label('Phase'), 'Paused');
+    assert.equal(root.FindChildTraverse('ParryTrainerPause').enabled, false);
+    const fields = { SessionRun: 1, SessionPhase: 'running', SessionMode: 'timer', SessionRemaining: 58, SessionElapsed: 2 };
+    snapshot({ ...fields, SessionPaused: 1, SessionCanResume: 1 });
+    hud.ParryTrainerDrawSession(root, Date.now() + 60000);
+    assert.equal(label('Clock'), '0:58');
+    assert.equal(label('PauseLabel'), 'Resume');
+    hud.ParryTrainerPauseSession();
+    assert.ok(commands.includes('parry_trainer_pause 0'));
+    snapshot(fields);
+    hud.ParryTrainerDrawSession(root, Date.now());
+    assert.equal(label('PauseLabel'), 'Pause');
+    hud.ParryTrainerPauseSession();
+    assert.ok(commands.includes('parry_trainer_pause 1'));
 });
 
 test('Score uses the same snapshot as the top bar and separates lane and camp souls', () => {

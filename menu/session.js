@@ -1,6 +1,6 @@
 // The host owns run transitions. The HUD timestamps countdown/timer snapshots
 // so the numbers keep ticking between score requests.
-var ParryTrainerRun = { phase: 'ready', mode: 'none', goal: 0, soulGoal: 0, parries: 0, souls: 0, reason: '', remaining: 0, deadline: 0, elapsed: 0, startedAt: 0 };
+var ParryTrainerRun = { phase: 'ready', mode: 'none', goal: 0, soulGoal: 0, parries: 0, souls: 0, reason: '', remaining: 0, elapsed: 0, paused: false };
 function ParryTrainerDefaultLimit() {
     return { mode: drillDefaults.limit_mode, timer: Number(drillDefaults.timer),
         parries: Number(drillDefaults.parries), souls: Number(drillDefaults.souls) };
@@ -189,6 +189,12 @@ function ParryTrainerRequestRunChange(root, command) {
     ParryTrainerInvalidateScore();
 }
 
+function ParryTrainerPauseSession() {
+    if (!ParryTrainerSettingsReady || !ParryTrainerIsActive() || (ParryTrainerRun.paused && !ParryTrainerRun.canResume)) return;
+    ParryTrainerSend('parry_trainer_pause ' + (ParryTrainerRun.paused ? '0' : '1'));
+    ParryTrainerInvalidateScore();
+}
+
 function ParryTrainerRunAction() {
     if (!ParryTrainerSettingsReady) return;
     var root = ParryTrainerRoot();
@@ -261,14 +267,9 @@ function ParryTrainerApplySession(phase, mode, remaining, goal, parries, soulGoa
     var freshFinish = phase === 'finished' && (ParryTrainerIsActive() || newer);
     if (phase !== 'finished' && run.phase === 'finished') ParryTrainerClearResult(ParryTrainerRoot());
     run.id = runId;
-    elapsed = Math.max(0, Number(elapsed) || 0);
-    // Whole-second samples can straddle a tick. Keep a stable start between samples.
-    if (phase === 'running' && (run.phase !== 'running' || elapsed < run.elapsed ||
-        Math.abs(stamp - run.startedAt - elapsed * 1000) >= 1000)) run.startedAt = stamp - elapsed * 1000;
-    run.elapsed = elapsed;
-    var duration = Math.max(0, remaining) * 1000;
-    if (run.phase !== phase || run.mode !== mode || Math.abs(run.deadline - (stamp + duration)) > 1000)
-        run.deadline = stamp + duration;
+    run.elapsed = Math.max(0, Number(elapsed) || 0);
+    run.paused = !!details.paused;
+    run.canResume = !!details.canResume;
     run.phase = phase;
     if (ParryTrainerIsActive()) ParryTrainerLatchMenu(ParryTrainerRoot(), false);
     run.mode = mode;
@@ -373,7 +374,11 @@ function ParryTrainerDrawSession(root, now) {
     var run = ParryTrainerRun;
     var counting = run.phase === 'countdown';
     var active = ParryTrainerIsActive();
-    var remaining = Math.max(0, Math.ceil((run.deadline - now) / 1000));
+    var remaining = run.remaining;
+    var pauseButton = root.FindChildTraverse('ParryTrainerPause');
+    pauseButton.visible = active;
+    pauseButton.enabled = ParryTrainerSettingsReady && (!run.paused || run.canResume);
+    ParryTrainerText(root, 'ParryTrainerPauseLabel', run.paused ? 'Resume' : 'Pause');
     var phaseName = { ready: '', countdown: 'Starting', running: 'Training continues while settings are open', finished: 'Finished' }[run.phase];
     // Retail toggles .dead on its own HUD at death and respawn. Use that
     // immediate signal even when the short recovery falls between score polls.
@@ -381,8 +386,9 @@ function ParryTrainerDrawSession(root, now) {
         (run.respawnBy > now || (!run.failOnDeath && !ParryTrainerPreset.get('fail_on_death')));
     var recoveryText = 'Respawning · session continues';
     root.FindChildTraverse('ParryTrainerHudRecovery').visible = recovering;
-    if (run.phase === 'running') ParryTrainerText(root, 'ParryTrainerScoreStatus', recovering ? recoveryText : 'In progress');
+    if (run.phase === 'running') ParryTrainerText(root, 'ParryTrainerScoreStatus', run.paused ? 'Paused' : recovering ? recoveryText : 'In progress');
     if (recovering) phaseName = recoveryText;
+    if (active && run.paused) phaseName = 'Paused';
     if (!ParryTrainerSettingsReady) phaseName = 'Waiting for host…';
     var failures = { death: 'Failed · You died', hits: 'Failed · Hit limit reached' };
     var failed = run.phase === 'finished' && failures[run.reason];
@@ -413,7 +419,7 @@ function ParryTrainerDrawSession(root, now) {
         hud = run.mode === 'goal' ? ParryTrainerGoalProgress(run) : 'to train again';
     }
     var timed = (run.phase === 'ready' ? ParryTrainerLimit.mode : run.mode) === 'timer';
-    var clock = run.phase === 'running' ? Math.max(run.elapsed, Math.floor((now - run.startedAt) / 1000)) : run.elapsed;
+    var clock = run.elapsed;
     if (timed) clock = counting || run.phase === 'ready' ? ParryTrainerLimit.timer : run.phase === 'finished' ? run.remaining : remaining;
     ParryTrainerText(root, 'ParryTrainerClockCaption', timed ? 'Time left' : 'Time elapsed');
     ParryTrainerText(root, 'ParryTrainerClock', ParryTrainerFormatTime(clock));

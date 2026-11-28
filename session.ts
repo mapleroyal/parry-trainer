@@ -90,9 +90,9 @@ export class PracticeSession {
     this.bulletsInFlight = this.unscoredInFlight = this.creditedInFlight = 0
   }
 
-  bulletFired(): void {
+  bulletFired(scored = true): void {
     this.bulletsInFlight++
-    if (this.phase === 'running') this.bulletsFired++
+    if (scored && this.phase === 'running') this.bulletsFired++
     else this.unscoredInFlight++
   }
 

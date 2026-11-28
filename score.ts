@@ -1,6 +1,7 @@
 import { command, log, type Player } from 'modlock'
 import { activeTrainee, simulationTime } from './gameplay'
 import { session } from './session'
+import { canResumeTraining, trainingPaused } from './practice-pause'
 import { soulStats } from './waves'
 import { settingsSaveError, settingsSnapshot } from './trainer-settings'
 import { characterChanging, characterFields } from './character'
@@ -19,6 +20,7 @@ export function registerScore(reply: Reply = (_, seq, fields) => log('PARRY_TRAI
     const startUnavailable = characterChanging() ? 'Wait for the saved data to finish loading.' :
       !pawn?.hero || pawn.health <= 0 ? 'Waiting for your hero to spawn.' : ''
     reply(player, match[1], scoreFields(session, soulStats(), simulationTime(), settingsSnapshot(),
-      { ...characterFields(pawn?.hero, library), StartUnavailable: startUnavailable, SettingsSaveError: settingsSaveError() }), library)
+      { ...characterFields(pawn?.hero, library), SessionPaused: Number(trainingPaused()), SessionCanResume: Number(canResumeTraining()),
+        StartUnavailable: startUnavailable, SettingsSaveError: settingsSaveError() }), library)
   })
 }

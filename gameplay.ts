@@ -17,10 +17,11 @@ import { useRangeRingAssets, rangeRingResources } from './range-rings'
 import { clearRangePreview, updateRangePreview } from './range-preview'
 import { session, type DeathCause, type SessionLimit } from './session'
 import { ParryAttempts } from './parry-attempt'
+import { clearTrainingPause, nativeFrameTime, resetPauseWorld, tickTrainingClock, trainingPaused } from './practice-pause'
 import { stationaryDrain } from './stationary-drain'
 import { clearDrainWarning, updateDrainWarning } from './drain-warning'
 import { configurePracticeHero, prepareHero, refillHealth, refillMagazine, refreshSessionResources, setDeathAllowed } from './hero-practice'
-import { isWaveShotTarget, moveWaves, recenterDistance, registerWaves, resetSoulStats, resolveWaveSouls, securedSouls, stopWaves, updateWaves } from './waves'
+import { freezeWaves, isWaveShotTarget, moveWaves, recenterDistance, registerWaves, resetSoulStats, resolveWaveSouls, securedSouls, stopWaves, updateWaves } from './waves'
 
 const opponentHeroes = ['random', 'random']
 const defaultWaves = { troopers: false, trooperCount: 1, trooperActive: false, trooperSpeed: 50,
@@ -324,7 +325,7 @@ function advance(attacker: Attacker, target: Pawn, assets: ClientAssets): void {
     if (assets === 'stock' && hasParryEffects(pawn.entity)) return
     const weapon = attacker.trail.weapon
     const recovery = readField(weapon, 'CCitadel_Ability_Melee_Base', 'm_flNextAttackAllowedTime', 'float32')
-    if ((typeof recovery === 'number' && now < recovery) ||
+    if ((typeof recovery === 'number' && nativeFrameTime() < recovery) ||
         readField(weapon, 'CCitadel_Ability_HoldMelee', 'm_eCurrentAttackState', 'uint32') !== 0 ||
         modifierState(pawn.entity, 'MODIFIER_STATE_STUNNED')) return
     attack(attacker, target, assets)
@@ -402,11 +403,13 @@ export function beginTraining(limit: SessionLimit): boolean {
 }
 
 export function stopTraining(): void {
+  clearTrainingPause()
   session.finish('stopped', now)
   clearEncounter()
 }
 
 export function resetTraining(): void {
+  clearTrainingPause()
   clearRangePreview()
   lethalFrame = false
   session.reset()
@@ -442,10 +445,10 @@ export function startGameplay(assets: ClientAssets = 'private', lifecycle?: {
   }
   registerWaves()
   onModifierEvent('MODIFIER_EVENT_BULLET_CREATED', event => {
-    if (traineeEntity && event.caster === traineeEntity) session.bulletFired()
+    if (traineeEntity && event.caster === traineeEntity) session.bulletFired(!trainingPaused())
   })
   onModifierEvent('MODIFIER_EVENT_BULLET_HIT', event => {
-    if (traineeEntity && event.caster === traineeEntity && session.phase === 'running' && isWaveShotTarget(event.target))
+    if (!trainingPaused() && traineeEntity && event.caster === traineeEntity && session.phase === 'running' && isWaveShotTarget(event.target))
       session.bulletHitTarget()
   })
   onModifierEvent('MODIFIER_EVENT_BULLET_REMOVED', event => {
@@ -468,6 +471,7 @@ export function startGameplay(assets: ClientAssets = 'private', lifecycle?: {
     configurePracticeHero()
   })
   onWorld(() => {
+    resetPauseWorld()
     clearDrainWarning()
     clearRangePreview()
     clearMeleeParticles()
@@ -518,7 +522,7 @@ export function startGameplay(assets: ClientAssets = 'private', lifecycle?: {
   })
   onParry(result => {
     const a = attackers.find(a => a.entity === result.attacker)
-    if (session.phase !== 'running' || !a || a.target !== result.parrier || a.outcome === 'parried') return
+    if (trainingPaused() || session.phase !== 'running' || !a || a.target !== result.parrier || a.outcome === 'parried') return
     // Native melee contact and parry notifications can arrive in either order.
     if (a.outcome === 'hit') session.hits--
     a.pendingSoulCost = undefined
@@ -536,6 +540,9 @@ export function startGameplay(assets: ClientAssets = 'private', lifecycle?: {
     session.parries++
   })
   onDamage(hit => {
+    // A pellet already airborne when the pause was requested can reach a unit
+    // on the following native tick. Keep its damage out of the frozen drill.
+    if (trainingPaused()) return { block: true }
     if (traineeEntity && hit.victim === traineeEntity && session.phase !== 'running') return { block: true }
     // A hidden sparring partner can overlap a camp during its lunge. Only the
     // trainee takes that melee, so it cannot kill a creep or provoke the camp.
@@ -555,7 +562,7 @@ export function startGameplay(assets: ClientAssets = 'private', lifecycle?: {
     const a = attackers.find(a => a.entity === swing.attacker)
     if (!a) return
     if (a.cadence.activeSwing === a.entity) a.cadence.activeSwing = undefined
-    if (session.phase === 'running' && swing.heavy && a.target !== undefined) {
+    if (!trainingPaused() && session.phase === 'running' && swing.heavy && a.target !== undefined) {
       session.heavy++
       if (!a.outcome && swing.hits.includes(a.target)) {
         a.outcome = 'hit'
@@ -570,13 +577,17 @@ export function startGameplay(assets: ClientAssets = 'private', lifecycle?: {
     a.settleAt = Math.min(a.settleAt, now + 0.15)
   })
   onFrame(frame => {
-    now = frame.timeSeconds
+    now = tickTrainingClock(frame.timeSeconds)
+    if (trainingPaused()) {
+      freezeWaves()
+      return
+    }
     const wasRunning = session.phase === 'running'
     const pawn = trainee?.pawn()
     updateRangePreview(pawn, now)
     const emptyParries = parryAttempts.update(pawn)
     if (wasRunning) {
-      resolveWaveSouls(now)
+      resolveWaveSouls(now, frame.timeSeconds)
       const collected = securedSouls()
       if (emptyParries) session.deductSouls(collected, emptyParries)
       // Native swing and parry callbacks can arrive in either order. Settle

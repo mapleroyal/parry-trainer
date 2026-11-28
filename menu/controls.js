@@ -189,7 +189,14 @@ function ParryTrainerWatchMenu(nativeMode) {
     var nativeControls = ['hud_signature', 'ActiveAbilitiesMenu', 'ModsContainer'].map(function (id) {
         return gameHud.FindChildTraverse(id);
     });
-    var wasOpen = false;
+    var wasOpen = false, escapeRenewAt = 0;
+    function syncEscape(open) {
+        var now = Date.now();
+        if (open ? now < escapeRenewAt : !escapeRenewAt) return;
+        ParryTrainerSend('parry_trainer_escape ' + (open ? '1' : '0'));
+        escapeRenewAt = open ? now + 600 : 0;
+    }
+    if (nativeMode) Modlock.onUnload(function () { syncEscape(false); });
     if (nativeMode) ParryTrainerNativeInitialize(controls, gameHud);
     function watch() {
         if (!controls.IsValid()) return;
@@ -200,6 +207,7 @@ function ParryTrainerWatchMenu(nativeMode) {
             ParryTrainerDismissMenu();
             $.DispatchEvent('CitadelConCommand', 'gameui_hide');
         }
+        syncEscape(ParryTrainerIsActive() && gameHud.BHasClass('ShowEscapeMenu'));
         var open = ParryTrainerMenuVisible(controls) && !controls.BHasClass('gShopOpen');
         controls.SetHasClass('InspectingLoadout', open && nativeControls.some(function (p) {
             return p && p.IsValid() && p.BHasHoverStyle();

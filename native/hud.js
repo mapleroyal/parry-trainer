@@ -18,7 +18,7 @@ function ParryTrainerPollScore(controls, open) {
         !ParryTrainerStartBlock && !ParryTrainerSavePending && ParryTrainerSettingsReady) return;
     var profiles = ParryTrainerProfiles.pending || (open && controls.BHasClass('OnCharacter'));
     state.lastToken = state.pending = Math.max(now, state.lastToken + 1);
-    state.next = now + 850;
+    state.next = now + (ParryTrainerIsActive() ? 350 : 850);
     $.DispatchEvent('CitadelConCommand', 'parry_trainer_score ' + state.lastToken + (profiles ? ' profiles' : ''));
 }
 

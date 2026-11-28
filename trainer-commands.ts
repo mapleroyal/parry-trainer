@@ -1,7 +1,8 @@
 import { command, log, type Player } from 'modlock'
 import { activeTrainee, beginTraining, simulationTime, stopTraining } from './gameplay'
 import { setRangePreview } from './range-preview'
-import { parseLimit } from './session'
+import { setEscapePause, setTrainerPause } from './practice-pause'
+import { parseLimit, session } from './session'
 import { handleResultAudio } from './result-audio'
 import { characterAction, characterChanging } from './character'
 import { changeSetting, resetSettings } from './trainer-settings'
@@ -27,6 +28,13 @@ export function registerTrainerCommands(options: {
     const limit = parseLimit(args)
     if (!options.busy?.() && !characterChanging() && limit && beginTraining(limit)) log('PARRY_TRAINER_BEGIN', limit.mode)
   })
+  function pauseControl(name: string, apply: (on: boolean) => void): void {
+    traineeCommand('parry_trainer_' + name, (_, value) => {
+      if ((session.phase === 'countdown' || session.phase === 'running') && (value === '0' || value === '1')) apply(value === '1')
+    })
+  }
+  pauseControl('pause', setTrainerPause)
+  pauseControl('escape', setEscapePause)
   traineeCommand('parry_trainer_stop', (_, args) => { if (!args) stopTraining() })
   traineeCommand('parry_trainer_reset', (_, args) => { if (!args && !options.busy?.() && !characterChanging()) resetSettings() })
   traineeCommand('parry_trainer_setting', (_, args) => {

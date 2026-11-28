@@ -25,6 +25,7 @@ interface WaveUnit {
   stationary?: boolean
   // Some neutral return-to-camp schedules can move even an immobilized NPC.
   station?: Vector
+  pausePosition?: Vector
   lastApproach?: Vector
   death?: { position: Vector, time: number, credited: boolean }
   meleeAt?: number
@@ -40,21 +41,21 @@ let owner = -1, clock = 0, tier = 0, nextSpawn = 0
 const claims: number[] = []
 interface OrbPlacement { position: Vector, launch: number, deadline: number }
 const orbHits = new Map<number, { time: number, placement?: OrbPlacement }>()
-let lastBehaviorTick = 0
+let lastBehaviorTick = 0, nativeClockOffset = 0
 let camp: NeutralCamp | undefined
 
 function captureCamp(killed?: number): void {
   if (camp?.pending) for (const npc of camp.newMembers(killed)) units.push({ npc, source: 'camps', deadline: 0 })
 }
 
+function keepAt(entity: number, home: Vector): void {
+  const at = entityPosition(entity)?.position
+  if (at && vector.distance(at, home) > 0.25) moveEntity(entity, home, undefined, { x: 0, y: 0, z: 0 })
+}
+
 function setStationary(unit: WaveUnit, stationary: boolean): void {
   if (unit.stationary === stationary) {
-    if (unit.station) {
-      const at = entityPosition(unit.npc.entity)?.position
-      const home = unit.station
-      if (at && Math.hypot(at.x - home.x, at.y - home.y, at.z - home.z) > 0.25)
-        moveEntity(unit.npc.entity, home, undefined, { x: 0, y: 0, z: 0 })
-    }
+    if (unit.station) keepAt(unit.npc.entity, unit.station)
     return
   }
   // Restrict only this unit. The global trooper-force-idle variable also mutes camp AI.
@@ -65,6 +66,20 @@ function setStationary(unit: WaveUnit, stationary: boolean): void {
   unit.station = stationary && unit.source === 'camps' ? entityPosition(unit.npc.entity)?.position : undefined
   unit.stationary = stationary
   unit.lastApproach = undefined
+}
+
+// Game pause freezes player pawns, but native NPC lane and camp schedules
+// still run. Root/disarm the living units and hold the position they reached.
+export function freezeWaves(): void {
+  captureCamp()
+  for (const unit of units) {
+    if (unit.death) continue
+    setStationary(unit, true)
+    if (!unit.station) {
+      unit.pausePosition ??= entityPosition(unit.npc.entity)?.position
+      if (unit.pausePosition) keepAt(unit.npc.entity, unit.pausePosition)
+    }
+  }
 }
 
 export function soulStats() { return stats }
@@ -243,8 +258,8 @@ function spawnCenter(target: Pawn): Vector {
 function readOrbPlacement(orb: number): OrbPlacement | undefined {
   const launch = readField(orb, 'CItemXP', 'm_timeLaunch', 'float32')
   const position = entityPosition(orb)?.position
-  if (position && typeof launch === 'number') return { position, launch,
-    deadline: Number(readField(orb, 'CItemXP', 'm_flEndAttackableTime', 'float32') ?? clock) }
+  if (position && typeof launch === 'number') return { position, launch: launch - nativeClockOffset,
+    deadline: Number(readField(orb, 'CItemXP', 'm_flEndAttackableTime', 'float32') ?? launch) - nativeClockOffset }
 }
 
 function matchOrbs(): void {
@@ -337,7 +352,8 @@ function settleSouls(): void {
 }
 
 // Resolve the previous tick's combat before checking the run's finish condition.
-export function resolveWaveSouls(now: number): void {
+export function resolveWaveSouls(now: number, nativeTime = now): void {
+  nativeClockOffset = nativeTime - now
   clock = now
   captureCamp()
   settleSouls()
@@ -359,6 +375,7 @@ export function updateWaves(player: Player, now: number, config: WaveSettings): 
   const pawn = player.pawn()
   for (const unit of units) {
     if (unit.death) continue
+    unit.pausePosition = undefined
     const lane = unit.source === 'troopers'
     setStationary(unit, !(lane ? config.trooperActive : config.campReactive))
     if (lane && config.trooperActive && pawn?.hero && pawn.health > 0)
