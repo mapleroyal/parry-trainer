@@ -22,7 +22,7 @@ def tool():
     override = os.environ.get("MODLOCK_CLI")
     cli = override or shutil.which("modlock") or STATE / ("modlock.exe" if os.name == "nt" else "modlock")
     if not Path(cli).is_file():
-        raise ValueError("Install Modlock v0.1.119 or later, or set MODLOCK_CLI to its modlock command line.")
+        raise ValueError("Install Modlock v0.1.121 or later, or set MODLOCK_CLI to its modlock command line.")
     return cli
 
 

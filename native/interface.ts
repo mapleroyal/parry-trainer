@@ -24,9 +24,11 @@ const plate = { width: '100%', background: palette.plate, borderColor: palette.b
   borderWidth: 1, borderRadius: 6, padding: 20 } as const
 const half = { width: 392, margin: [0, 12, 0, 0] } as const
 // The trainer's arena has no top bar, minimap, Broker, objectives or kill feed,
-// plays its own level, and keeps the Sandbox's tools, notices and hints out of view.
+// plays its own level, and keeps the Sandbox's tools, notices, hints and
+// ability unlock reminders out of view.
 const hiddenHud: HudPart[] = ['topBar', 'minimap', 'brokerCountdown', 'levelUp', 'killFeed', 'objectives', 'hints',
-  'offscreenAttackers', 'damagedTarget', 'damageReport', 'testingTools', 'playtestNotice', 'shopPrompt', 'flexSlotNotice']
+  'offscreenAttackers', 'damagedTarget', 'damageReport', 'testingTools', 'playtestNotice', 'shopPrompt', 'flexSlotNotice',
+  'abilityReminders']
 // These stock overlays cover the arena HUD; the shop covers the settings menu too.
 const coveringOverlays: Overlay[] = ['shop', 'builds', 'itemDraft']
 // A range's handles are the min, favored and max settings, in that order.
