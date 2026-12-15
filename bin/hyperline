@@ -11,13 +11,14 @@ import tempfile
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from build_native_menu import build_native_menu
+from local_play import play_local
 from quiet_melee import stage_quiet_melee
-from steam_ready import check_steam_ready, deadlock_dir, steam_roots
+from steam_ready import check_linux_steam_client, check_steam_ready, deadlock_dir, steam_roots
 
 ROOT = Path(__file__).resolve().parents[1]
 NATIVE = ROOT / "native"
 STATE = ROOT / ".runtime/hyperline"
-VERSION = "v0.1.118"
+VERSION = "v0.1.146"
 
 
 def tool():
@@ -108,7 +109,9 @@ def main():
             (project / "build").rename(release)
             override = env.get("DEADLOCK_DIR")
             check_steam_ready(Path(override) if override else deadlock_dir(steam_roots()))
-            subprocess.run([cli, "play", "--watch=false", release], env=env, check=True)
+            if sys.platform.startswith("linux"):
+                check_linux_steam_client(Path.home())
+            play_local([cli, "play", "--watch=false", release], env)
         elif args.action == "probe-build":
             # A separate output per probe permits sequential or isolated parallel engine tests.
             out = STATE / "probes" / args.probe
@@ -125,5 +128,7 @@ def main():
 if __name__ == "__main__":
     try:
         main()
+    except KeyboardInterrupt:
+        sys.exit(130)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         sys.exit(str(error))

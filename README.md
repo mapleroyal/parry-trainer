@@ -4,13 +4,17 @@ A solo Deadlock training mode for Windows and Linux. Stand still, run, shoot or 
 
 ## Play
 
-Parry Trainer 0.4.5 is available for local play while Hyperline publication is pending. Play on Windows or Linux with Steam, Deadlock and [Modlock v0.1.118](https://github.com/paralin/modlock/releases/tag/v0.1.118).
+Parry Trainer 0.4.7 is available for local play while Hyperline publication is pending. Play on Windows or Linux with Steam, Deadlock and [Modlock v0.1.146](https://github.com/paralin/modlock/releases/tag/v0.1.146).
 
-1. Download the [trainer ZIP](https://github.com/mapleroyal/parry-trainer/raw/refs/heads/main/dist/parry-trainer-0.4.5-hyperline.zip) and extract it into a fresh folder.
-2. Close Deadlock and finish any queued Deadlock update in Steam Downloads. Leave Steam running. The local host and game share files, so applying a patch during practice can disconnect you.
+1. Extract the [trainer ZIP](dist/parry-trainer-0.4.7-hyperline.zip) into a fresh folder.
+2. Open Steam, sign in to the account you want to play on, and wait for your Library. The trainer picks the account for its menu when the host starts. Close Deadlock and finish any queued Deadlock update in Steam Downloads. Leave Steam running. The local host and game share files, so applying a patch during practice can disconnect you.
 3. Run `modlock play --watch=false "<extracted folder>"`. Choose the folder containing `mod.json`.
 
-To run from a source checkout, use `bin/hyperline play` on Linux or `py -3 bin/hyperline play` on Windows. Quit Deadlock when finished, then press Ctrl+C in the terminal if the host is still running. Audio uses your game volume.
+To run from a source checkout, use `bin/hyperline play` on Linux or `py -3 bin/hyperline play` on Windows. Audio uses your game volume. If you started Modlock directly, press Ctrl+C in its terminal after quitting Deadlock.
+
+The terminal prints `Trainer HUD connected` once the game requests its first score update. If you can move around the arena but only see Deadlock’s stock interface and the terminal still says `Waiting for the trainer HUD`, quit Deadlock fully and relaunch the trainer. Modlock loads its interface when the game starts.
+
+On Linux with pidfd support, the default `bin/hyperline play` launcher stops the host when its Deadlock client exits. Ctrl+C or closing the terminal ends the local session. On Hyprland the launcher requests a normal window close first and sends a termination signal if the game is still running after five seconds. If Steam is still processing shaders and the game has yet to start, cancel the pending launch in Steam as well.
 
 ## Screenshots
 
@@ -107,7 +111,7 @@ The arena recenters you before you can reach its edges and carries your height, 
 
 ## Build the Hyperline release
 
-Install [Modlock v0.1.118](https://github.com/paralin/modlock/releases/tag/v0.1.118) and Python 3.11 or later on the development machine. Put `modlock` on PATH or point `MODLOCK_CLI` at the executable. From a prepared checkout, the script can also use the pinned CLI at `.runtime/hyperline/modlock`.
+Install [Modlock v0.1.146](https://github.com/paralin/modlock/releases/tag/v0.1.146) and Python 3.11 or later on the development machine. Put `modlock` on PATH or point `MODLOCK_CLI` at the executable. From a prepared checkout, the script can also use the pinned CLI at `.runtime/hyperline/modlock`.
 
 ```sh
 bin/hyperline build

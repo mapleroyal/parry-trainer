@@ -1,4 +1,4 @@
-import { hideHud, jsx, route, show } from 'modlock'
+import { hideHud, jsx, log, route, show } from 'modlock'
 import { resetCharacterSession } from '../character'
 import { useDrainRoute } from '../drain-warning'
 import { activeTrainee, startGameplay } from '../gameplay'
@@ -11,9 +11,16 @@ import { nativeBackupAction, resetNativeBackup } from './backup'
 useDrainRoute((player, visible) => route(player, 'draining', visible))
 registerTrainerCommands({ busy: nativeStorageLoading, retry: retryNativeSave, nativeBackup: true })
 
+// A server join can succeed before Steam loads the trainer interface.
+// Its first valid score request confirms the HUD script is running.
+let awaitingHud = false
 registerScore((player, sequence, score, library) => {
   const fields = nativeScoreStorage(score, library)
   fields.ScoreSequence = Number(sequence)
+  if (awaitingHud) {
+    awaitingHud = false
+    log('Trainer HUD connected. Press Tab for settings.')
+  }
   route(player, 'score', fields)
 })
 
@@ -22,6 +29,8 @@ startGameplay('stock', {
     resetCharacterSession()
     resetNativeBackup()
     openNativeStorage(connection.player)
+    awaitingHud = true
+    log('Waiting for the trainer HUD…')
     hideHud(connection.player, ['topBar', 'minimap', 'brokerCountdown', 'levelUp'])
     show(connection.player, jsx('layout', {
       src: 'trainer.xml',

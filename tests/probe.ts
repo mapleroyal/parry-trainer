@@ -5,10 +5,11 @@ import { setFreeParry, setSecondOpponent, testSubject } from '../gameplay'
 
 function heroTrace(pawn: Pawn, ignore: number[] = [], layers = Layers.hero | Layers.player | Layers.hitbox): number | undefined {
   const { x, y, z } = pawn.position
-  return trace({
+  const result = trace({
     start: { x: x - 46, y, z: z + 42 }, end: { x: x + 46, y, z: z + 42 },
     layers, ignore,
-  })?.entity
+  })
+  return result && 'hit' in result ? result.hit.entity : undefined
 }
 
 export default function registerProbe(): void {

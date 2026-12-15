@@ -1,5 +1,5 @@
 // Live exercise of the game's NPCs, bullets, soul claims and expiries.
-import { addBot, Buttons, entityPosition, findEntities, ground, killEntity, log, Npc, onFrame, onModifierEvent,
+import { addBot, Buttons, entityPosition, findEntities, killEntity, log, Npc, onFrame, onModifierEvent,
   readField, serverCommand, type Pawn, type Player, type Vector } from 'modlock'
 import { moveWaves, resetSoulStats, resolveWaveSouls, soulStats, stopWaves, updateWaves, type WaveSettings } from '../waves'
 
@@ -118,7 +118,9 @@ export default function registerWaveProbe(): void {
       const dx = campCenter.x - before[0].x
       for (const [i, id] of camp.entries()) {
         const at = entityPosition(id)!.position
-        if (!ground(at) || Math.abs(at.x - before[i].x - dx) > 1 || Math.abs(at.y - before[i].y) > 1) {
+        const onArenaFloor = Math.abs(at.x) <= 8192 && Math.abs(at.y) <= 8192 && at.z >= -1
+        if (!onArenaFloor || Math.abs(at.z - before[i].z) > 1 ||
+            Math.abs(at.x - before[i].x - dx) > 1 || Math.abs(at.y - before[i].y) > 1) {
           finish(false, 'same-direction wraps split the camp or carried it off the floor'); return
         }
       }

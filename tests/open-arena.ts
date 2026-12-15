@@ -115,11 +115,14 @@ export default function register(): void {
       stage === 'up' ? { yaw: 0, pitch: -45, roll: 0 } : vector.level(bearings[airShots])
     const fire = now >= ready && fired < 0
     if (fire && (stage === 'shallow' || stage === 'steep')) {
-      const hit = trace({ start: eye, end: aimPoint!, layers: Layers.solid, ignore: [pawn.entity] })
-      if (!hit || Math.abs(hit.position.z) > 0.5 || hit.normal.z < 0.99) {
+      const result = trace({ start: eye, end: aimPoint!, layers: Layers.solid, ignore: [pawn.entity] })
+      if (!result || 'unavailable' in result) {
+        finish(false, 'floor trace failed: ' + (result?.unavailable.reason ?? 'invalid request')); return
+      }
+      if ('miss' in result || Math.abs(result.hit.position.z) > 0.5 || result.hit.normal.z < 0.99) {
         finish(false, 'ray to submerged witness did not reach the flat floor'); return
       }
-      expectedFloorFlight = vector.distance(eye, hit.position) / bulletSpeed
+      expectedFloorFlight = vector.distance(eye, result.hit.position) / bulletSpeed
       if (stage === 'steep' ? expectedFloorFlight >= 0.01 : expectedFloorFlight < 0.045 || expectedFloorFlight > 0.15) {
         finish(false, 'unexpected eye-to-floor distance'); return
       }

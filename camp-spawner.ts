@@ -1,6 +1,6 @@
 // A neutral's camp controller supplies its aggro, tether and native attack AI.
 // The private arena contains only the single camp requested by the trainee.
-import { createEntity, entityPosition, findEntities, ground, moveEntity, Npc, readField,
+import { createEntity, entityPosition, findEntities, moveEntity, Npc, readField,
   removeEntity, serverCommand, vector, type Vector } from 'modlock'
 import { formations } from './camp-formations'
 
@@ -12,11 +12,9 @@ export class NeutralCamp {
 
   private constructor(now: number) { this.deadline = now + 2 }
 
-  static spawn(center: Vector, level: number, now: number): NeutralCamp | undefined {
+  static spawn(floor: Vector, level: number, now: number): NeutralCamp | undefined {
     const layouts = formations[level - 1]
     if (!layouts?.length) return
-    const floor = ground(center, { above: 128, below: 32768 })
-    if (!floor) return
     const camp = new NeutralCamp(now)
     const name = 'parry_trainer_training_camp'
     const { members, tether } = layouts[Math.floor(Math.random() * layouts.length)]

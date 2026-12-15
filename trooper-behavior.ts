@@ -41,10 +41,12 @@ export function steerActiveTrooper(npc: Npc, target: Pawn, elapsed: number, spee
   const speed = runSpeed * fraction
   const velocity = { x: dx * speed / distance, y: dy * speed / distance, z: 0 }
   const next = { x: from.x + velocity.x * dt, y: from.y + velocity.y * dt, z: here.z }
+  // A miss and an unavailable trace both allow movement in the open arena.
+  // Only a confirmed obstacle should hand steering back to the native AI.
   const chest = { x: here.x, y: here.y, z: here.z + 32 }
   const ahead = { x: next.x + 14 * dx / distance, y: next.y + 14 * dy / distance, z: chest.z }
-  if (trace({ start: chest, end: ahead, layers: Layers.solid, ignore: [npc.entity] }))
-    return scaleNativeStep(npc, previous, here, fraction, dt)
+  const result = trace({ start: chest, end: ahead, layers: Layers.solid, ignore: [npc.entity] })
+  if (result && 'hit' in result) return scaleNativeStep(npc, previous, here, fraction, dt)
   // Npc.move updates the pose and running animation without teleporting the NPC.
   return npc.move(next, vector.level(vector.yawToward(from, target.position)), velocity) ? next : undefined
 }

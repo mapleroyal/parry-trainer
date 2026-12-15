@@ -1,7 +1,7 @@
 // The game owns NPC health, damage, bounties and shootable souls. A slot stays
 // occupied from spawn through the resolution of the soul earned by that kill.
 import {
-  entityClass, entityPosition, findEntities, fireInput, ground, holdModifierState, moveEntity, onKill, onMelee,
+  entityClass, entityPosition, findEntities, fireInput, holdModifierState, moveEntity, onKill, onMelee,
   onModifierEvent, onStart, readField, spawnNpc, vector, writeField,
   type Npc, type Pawn, type Player, type Vector,
 } from 'modlock'
@@ -235,8 +235,7 @@ function recordOrbHit(target: number): void {
 }
 
 function spawnTrooper(target: Pawn, stationary: boolean): void {
-  const floor = ground(spawnCenter(target), { above: 128, below: 32768 })
-  if (!floor) return
+  const floor = spawnCenter(target)
   const yaw = Math.atan2(target.position.y - floor.y, target.position.x - floor.x) * 180 / Math.PI
   const npc = spawnNpc({ className: 'npc_trooper', unit: 'trooper_normal', lane: 1, team: target.team === 2 ? 3 : 2,
     position: { ...floor, z: floor.z + 4 }, facing: { pitch: 0, yaw, roll: 0 } })
@@ -251,8 +250,10 @@ function spawnCenter(target: Pawn): Vector {
   // In an empty arena there are no landmarks to help find a wave behind you.
   const angle = (target.eyeAngles.yaw + (Math.random() * 2 - 1) * 55) * Math.PI / 180
   const radius = (20 + Math.random() * 30) * meters
+  // The arena's collision floor is flat at z=0 throughout the spawn area,
+  // including when the trainee is airborne.
   return { x: target.position.x + Math.cos(angle) * radius,
-    y: target.position.y + Math.sin(angle) * radius, z: target.position.z }
+    y: target.position.y + Math.sin(angle) * radius, z: 0 }
 }
 
 function readOrbPlacement(orb: number): OrbPlacement | undefined {
